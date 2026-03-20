@@ -37,22 +37,27 @@ impl KakSession {
         Ok(())
     }
 
-    /// Build a command that appends text to a buffer using the register-paste approach.
-    pub fn build_append_to_buffer(&self, buffer: &str, text: &str) -> String {
-        let escaped_buffer = kak_escape(buffer);
+    /// Append text to a buffer safely.
+    ///
+    /// Strategy: set register `p` to the text content, then paste it at end of buffer.
+    /// We send the two commands (`set-register` and `evaluate-commands -buffer`)
+    /// in a single `kak -p` invocation to guarantee ordering and atomicity.
+    ///
+    /// Key insight: `set-register` is a top-level command that takes a single-quoted
+    /// string argument. Single-quoted strings in Kakoune only need `'` escaped as `''`.
+    /// Braces, percent signs, angle brackets — all safe inside single quotes.
+    /// The `evaluate-commands -buffer ... -draft` block uses `"pP` (paste from register p)
+    /// which is a normal-mode operation, not literal text insertion.
+    pub fn append_to_buffer(&self, buffer: &str, text: &str) -> io::Result<()> {
         let escaped_text = kak_escape(text);
-        format!(
-            "evaluate-commands -buffer {escaped_buffer} %{{ set-register p {escaped_text}; execute-keys -draft gjop<esc> }}"
-        )
-    }
-
-    /// Build a command that appends to a buffer via a temp file (for large payloads).
-    pub fn build_append_to_buffer_via_file(&self, buffer: &str, tmp_path: &str) -> String {
-        let escaped_buffer = kak_escape(buffer);
-        let escaped_path = kak_escape(tmp_path);
-        format!(
-            "evaluate-commands -buffer {escaped_buffer} %{{ execute-keys -draft 'gj!cat {escaped_path}<ret>' }}"
-        )
+        let escaped_buffer = buffer.replace('\'', "''");
+        // Two commands in one kak -p invocation:
+        // 1. Set register p to the text
+        // 2. In the target buffer, go to end, paste from register p
+        let cmd = format!(
+            "set-register p {escaped_text}\nevaluate-commands -buffer '{escaped_buffer}' %{{execute-keys -draft gj\"pp}}"
+        );
+        self.send(&cmd)
     }
 
     /// Build an info command for a specific client.
@@ -151,11 +156,9 @@ mod tests {
     }
 
     #[test]
-    fn test_append_to_buffer_command() {
-        let session = KakSession::new("test-session");
-        let cmd = session.build_append_to_buffer("*debug*", "some text");
-        assert!(cmd.contains("-buffer"));
-        assert!(cmd.contains("-draft"));
+    fn test_kak_escape_braces() {
+        // Braces are safe inside single quotes — they don't need escaping
+        assert_eq!(kak_escape("fn() { x }"), "'fn() { x }'");
     }
 
     #[test]
