@@ -68,11 +68,21 @@ impl KakSession {
     }
 
     /// Build an edit -scratch command for a specific client.
+    /// If filetype is provided, also sets the buffer filetype.
     pub fn build_edit_scratch(&self, client: &str, buffer: &str) -> String {
         let escaped_client = kak_escape(client);
         let escaped_buffer = kak_escape(buffer);
         format!(
             "evaluate-commands -client {escaped_client} %{{ edit -scratch {escaped_buffer} }}"
+        )
+    }
+
+    /// Build edit -scratch + set filetype in one command.
+    pub fn build_edit_scratch_with_filetype(&self, client: &str, buffer: &str, filetype: &str) -> String {
+        let escaped_client = kak_escape(client);
+        let escaped_buffer = kak_escape(buffer);
+        format!(
+            "evaluate-commands -client {escaped_client} %{{ edit -scratch {escaped_buffer}; set-option buffer filetype {filetype} }}"
         )
     }
 

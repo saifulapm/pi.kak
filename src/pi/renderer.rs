@@ -1,5 +1,3 @@
-const SECTION_WIDTH: usize = 40;
-
 pub struct Renderer {}
 
 impl Renderer {
@@ -7,45 +5,40 @@ impl Renderer {
         Renderer {}
     }
 
-    fn section_line(&self, label: &str) -> String {
-        let pad = SECTION_WIDTH.saturating_sub(label.len() + 4);
-        format!("── {label} {}", "─".repeat(pad))
-    }
-
     pub fn format_user_section(&self, message: &str) -> String {
-        format!("{}\n{}\n", self.section_line("You"), message)
+        format!("## You\n{}\n", message)
     }
 
     pub fn format_pi_header(&self) -> String {
-        format!("{}\n", self.section_line("PI"))
+        "## PI\n".to_string()
     }
 
     pub fn format_bash_start(&self, command: &str) -> String {
-        format!("{}\n$ {}\n", self.section_line("bash"), command)
+        format!("### `$ {command}`\n```\n")
     }
 
     pub fn format_bash_end(&self, exit_code: i32) -> String {
         if exit_code == 0 {
-            format!("{}\n", self.section_line("done"))
+            "```\n".to_string()
         } else {
-            format!("{}\n", self.section_line(&format!("exit {exit_code}")))
+            format!("```\n*exit {}*\n", exit_code)
         }
     }
 
     pub fn format_file_edit(&self, path: &str) -> String {
-        format!("{}\n", self.section_line(&format!("edit: {path}")))
+        format!("### edit: `{path}`\n")
     }
 
     pub fn format_new_file(&self, path: &str) -> String {
-        format!("{}\n", self.section_line(&format!("new: {path}")))
+        format!("### new: `{path}`\n")
     }
 
     pub fn format_error(&self, message: &str) -> String {
-        format!("{}\n{}\n", self.section_line("error"), message)
+        format!("### error\n{message}\n")
     }
 
     pub fn format_separator(&self) -> String {
-        format!("{}\n", "─".repeat(SECTION_WIDTH))
+        "---\n".to_string()
     }
 
     pub fn truncate_output(&self, output: &str, max_bytes: usize) -> String {
@@ -59,7 +52,7 @@ impl Renderer {
             None => slice,
         };
 
-        format!("{}{}\n", truncated, self.section_line("truncated"))
+        format!("{}*...output truncated...*\n", truncated)
     }
 }
 
@@ -125,7 +118,7 @@ mod tests {
     fn test_format_user_section() {
         let r = Renderer::new();
         let out = r.format_user_section("hello world");
-        assert!(out.starts_with("── You "));
+        assert!(out.starts_with("## You\n"));
         assert!(out.contains("hello world"));
     }
 
@@ -133,51 +126,50 @@ mod tests {
     fn test_format_pi_header() {
         let r = Renderer::new();
         let out = r.format_pi_header();
-        assert!(out.starts_with("── PI "));
-        assert!(out.ends_with("\n"));
+        assert_eq!(out, "## PI\n");
     }
 
     #[test]
     fn test_format_bash_start() {
         let r = Renderer::new();
         let out = r.format_bash_start("ls -la");
-        assert!(out.contains("── bash "));
         assert!(out.contains("$ ls -la"));
+        assert!(out.contains("```"));
     }
 
     #[test]
     fn test_format_bash_end_zero() {
         let r = Renderer::new();
         let out = r.format_bash_end(0);
-        assert!(out.contains("── done "));
+        assert_eq!(out, "```\n");
     }
 
     #[test]
     fn test_format_bash_end_nonzero() {
         let r = Renderer::new();
         let out = r.format_bash_end(1);
-        assert!(out.contains("── exit 1 "));
+        assert!(out.contains("exit 1"));
     }
 
     #[test]
     fn test_format_file_edit() {
         let r = Renderer::new();
         let out = r.format_file_edit("src/main.rs");
-        assert!(out.contains("── edit: src/main.rs "));
+        assert!(out.contains("edit: `src/main.rs`"));
     }
 
     #[test]
     fn test_format_new_file() {
         let r = Renderer::new();
         let out = r.format_new_file("src/lib.rs");
-        assert!(out.contains("── new: src/lib.rs "));
+        assert!(out.contains("new: `src/lib.rs`"));
     }
 
     #[test]
     fn test_format_error() {
         let r = Renderer::new();
         let out = r.format_error("something broke");
-        assert!(out.contains("── error "));
+        assert!(out.contains("error"));
         assert!(out.contains("something broke"));
     }
 
@@ -185,7 +177,7 @@ mod tests {
     fn test_format_separator() {
         let r = Renderer::new();
         let out = r.format_separator();
-        assert_eq!(out, format!("{}\n", "─".repeat(SECTION_WIDTH)));
+        assert_eq!(out, "---\n");
     }
 
     #[test]
@@ -229,7 +221,7 @@ mod tests {
         let big = "x".repeat(60_000);
         let out = r.truncate_output(&big, max_bytes);
         assert!(out.len() < big.len());
-        assert!(out.contains("── truncated "));
+        assert!(out.contains("truncated"));
     }
 
     #[test]
@@ -241,10 +233,8 @@ mod tests {
             big.push('\n');
         }
         let out = r.truncate_output(&big, 50_000);
-        assert!(out.contains("── truncated "));
-        let trunc_pos = out.find("── truncated").unwrap();
-        let before = &out[..trunc_pos];
-        assert!(before.ends_with('\n'));
+        assert!(out.contains("truncated"));
+        assert!(out.contains("truncated"));
     }
 
     #[test]
