@@ -1,3 +1,5 @@
+mod client;
+mod kakoune;
 mod pi;
 
 use clap::{Parser, Subcommand};
@@ -46,10 +48,20 @@ fn main() {
             // TODO: implement in Task 9
             process::exit(1);
         }
-        Commands::Send { session, stdin, message: _ } => {
-            eprintln!("send: session={session} stdin={stdin}");
-            // TODO: implement in Task 6
-            process::exit(1);
+        Commands::Send { session, stdin, message } => {
+            let msg = if stdin {
+                let mut buf = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+                    .expect("failed to read stdin");
+                buf
+            } else {
+                message.expect("message required when not using --stdin")
+            };
+            let path = client::socket_path(&session);
+            if let Err(e) = client::send_message(&path, &msg) {
+                eprintln!("failed to send: {e}");
+                process::exit(1);
+            }
         }
     }
 }
