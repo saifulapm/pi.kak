@@ -94,7 +94,7 @@ define-command pi-stop -docstring 'Stop PI daemon' %{
   }
 }
 
-define-command pi-open -docstring 'Open *pi* scratch buffer' %{
+define-command pi-open -docstring 'Open *pi* buffer' %{
   evaluate-commands %sh{
     tmpdir="${TMPDIR:-/tmp}"
     socket="$tmpdir/kak-pi/$kak_session/sock"
@@ -102,7 +102,7 @@ define-command pi-open -docstring 'Open *pi* scratch buffer' %{
       printf "fail 'kak-pi: not running (use pi-start)'\n"
       exit
     fi
-    printf "edit -scratch '*pi*'\n"
+    printf "try %%{ buffer '*pi*' } catch %%{ fail 'kak-pi: no *pi* buffer yet (send a prompt first)' }\n"
   }
 }
 

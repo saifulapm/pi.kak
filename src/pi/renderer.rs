@@ -70,60 +70,6 @@ impl Renderer {
     }
 }
 
-pub struct ConversationCache {
-    sections: Vec<String>,
-    thinking_blocks: Vec<String>,
-    current_thinking: String,
-    show_thinking: bool,
-}
-
-impl ConversationCache {
-    pub fn new() -> Self {
-        ConversationCache {
-            sections: Vec::new(),
-            thinking_blocks: Vec::new(),
-            current_thinking: String::new(),
-            show_thinking: false,
-        }
-    }
-
-    pub fn append(&mut self, content: &str) {
-        if !self.current_thinking.is_empty() {
-            let block = std::mem::take(&mut self.current_thinking);
-            self.thinking_blocks.push(block);
-        }
-        self.sections.push(content.to_string());
-    }
-
-    pub fn append_thinking(&mut self, delta: &str) {
-        self.current_thinking.push_str(delta);
-    }
-
-    pub fn toggle_thinking(&mut self) -> bool {
-        self.show_thinking = !self.show_thinking;
-        self.show_thinking
-    }
-
-    pub fn full_content(&self) -> String {
-        let mut result = self.sections.join("");
-        if self.show_thinking {
-            for block in &self.thinking_blocks {
-                result.push_str(block);
-            }
-            if !self.current_thinking.is_empty() {
-                result.push_str(&self.current_thinking);
-            }
-        }
-        result
-    }
-
-    pub fn clear(&mut self) {
-        self.sections.clear();
-        self.thinking_blocks.clear();
-        self.current_thinking.clear();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,40 +135,6 @@ mod tests {
     }
 
     #[test]
-    fn test_conversation_cache_append_and_full_content() {
-        let mut cache = ConversationCache::new();
-        cache.append("hello ");
-        cache.append("world");
-        assert_eq!(cache.full_content(), "hello world");
-    }
-
-    #[test]
-    fn test_conversation_cache_clear() {
-        let mut cache = ConversationCache::new();
-        cache.append("hello");
-        cache.append_thinking("thought");
-        cache.clear();
-        assert_eq!(cache.full_content(), "");
-    }
-
-    #[test]
-    fn test_conversation_cache_thinking() {
-        let mut cache = ConversationCache::new();
-        cache.append_thinking("think1");
-        cache.append_thinking("think2");
-        cache.append("content");
-
-        // thinking not shown by default
-        assert_eq!(cache.full_content(), "content");
-
-        // toggle on
-        assert!(cache.toggle_thinking());
-        let out = cache.full_content();
-        assert!(out.contains("content"));
-        assert!(out.contains("think1think2"));
-    }
-
-    #[test]
     fn test_truncate_output() {
         let r = Renderer::new();
         let max_bytes = 50_000;
@@ -241,7 +153,6 @@ mod tests {
             big.push('\n');
         }
         let out = r.truncate_output(&big, 50_000);
-        assert!(out.contains("truncated"));
         assert!(out.contains("truncated"));
     }
 

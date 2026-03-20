@@ -10,7 +10,7 @@ use crate::kakoune::socket::KakMessage;
 use crate::kakoune::state::ClientStates;
 use crate::pi::process::PiProcess;
 use crate::pi::protocol::{AssistantMessageEvent, PiCommand, PiEvent, UiMethod};
-use crate::pi::renderer::{ConversationCache, Renderer};
+use crate::pi::renderer::Renderer;
 
 /// Extract text from PI's content array format: [{"type":"text","text":"..."}]
 fn extract_text_content(value: &serde_json::Value) -> String {
@@ -168,32 +168,88 @@ impl DebounceTimer {
     }
 }
 
-/// Server skeleton — full event loop implementation comes in Task 9.
 pub struct Server {
     pub session_name: String,
     pub client_name: String,
     pub cwd: String,
     pub is_streaming: bool,
     pub running: bool,
-    pub buffer_created: bool,
-    pub buffer_dirty: bool, // true when cache has changed since last flush
+    pub show_thinking: bool,
     pub context_window: u64, // model's context window size in tokens
     pub auto_compaction: bool,
+    pub fifo_writer: Option<std::fs::File>,
+    pub fifo_path: std::path::PathBuf,
+}
+
+/// Write text to the FIFO. If the write fails (buffer closed by user), log and drop.
+fn write_to_fifo(writer: &mut Option<std::fs::File>, text: &str) {
+    if let Some(ref mut f) = writer {
+        use std::io::Write;
+        if f.write_all(text.as_bytes()).is_err() {
+            eprintln!("FIFO write failed, buffer likely closed");
+        }
+    }
 }
 
 impl Server {
     pub fn new(session_name: String, client_name: String, cwd: String) -> Self {
+        let tmp = std::env::temp_dir();
+        let fifo_path = tmp.join("kak-pi").join(&session_name).join("fifo");
         Self {
             session_name,
             client_name,
             cwd,
             is_streaming: false,
             running: true,
-            buffer_created: false,
-            buffer_dirty: false,
+            show_thinking: false,
             context_window: 0,
             auto_compaction: false,
+            fifo_writer: None,
+            fifo_path,
         }
+    }
+
+    /// Create FIFO, tell Kakoune to open it, then open write end.
+    fn open_fifo(&mut self, kak: &KakSession) {
+        // Remove stale FIFO
+        let _ = std::fs::remove_file(&self.fifo_path);
+
+        // Create named pipe
+        let c_path = std::ffi::CString::new(self.fifo_path.to_str().unwrap()).unwrap();
+        unsafe {
+            libc::mkfifo(c_path.as_ptr(), 0o644);
+        }
+
+        // Tell Kakoune to open the FIFO buffer (opens read end)
+        let fifo_str = self.fifo_path.to_str().unwrap();
+        let cmd = kak.build_edit_fifo(&self.client_name, fifo_str, "*pi*");
+        let _ = kak.send(&cmd);
+
+        // Small delay for Kakoune to open read end, then open write end
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        self.fifo_writer = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&self.fifo_path)
+            .ok();
+    }
+
+    /// Close FIFO write end (buffer becomes scratch), delete old FIFO, create new one.
+    fn reset_fifo(&mut self, kak: &KakSession) {
+        // Close write end — Kakoune buffer becomes scratch
+        self.fifo_writer = None;
+
+        // Small delay for Kakoune to process BufCloseFifo
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        // Delete the old buffer
+        let del_cmd = "try %{ delete-buffer *pi* }";
+        let _ = kak.send(del_cmd);
+
+        // Small delay for buffer deletion
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        // Open new FIFO
+        self.open_fifo(kak);
     }
 
     pub fn run(&mut self) -> io::Result<()> {
@@ -239,7 +295,6 @@ impl Server {
         // Kakoune session helper
         let kak = KakSession::new(&self.session_name);
         let renderer = Renderer::new();
-        let mut cache = ConversationCache::new();
         let mut client_states = ClientStates::new();
 
         // Line buffers
@@ -324,7 +379,6 @@ impl Server {
                                 &line,
                                 &kak,
                                 &renderer,
-                                &mut cache,
                                 &mut pending_text,
                                 &mut pending_bash,
                                 &mut in_bash_tool,
@@ -355,7 +409,6 @@ impl Server {
                                     &line,
                                     &kak,
                                     &renderer,
-                                    &mut cache,
                                     &mut client_states,
                                     &mut pending_text,
                                     &mut pi,
@@ -371,31 +424,17 @@ impl Server {
                 }
             }
 
-            // Debounced buffer flush
+            // Debounced buffer flush — write pending text to FIFO
             if debounce.should_fire() {
                 if !pending_text.is_empty() {
                     let text = std::mem::take(&mut pending_text);
-                    cache.append(&text);
-                    self.buffer_dirty = true;
+                    write_to_fifo(&mut self.fifo_writer, &text);
                 }
                 if !pending_bash.is_empty() {
                     let text = std::mem::take(&mut pending_bash);
-                    cache.append(&text);
-                    self.buffer_dirty = true;
+                    write_to_fifo(&mut self.fifo_writer, &text);
                 }
                 debounce.reset();
-            }
-
-            // Write full buffer content if dirty
-            if self.buffer_dirty {
-                if !self.buffer_created {
-                    let cmd = kak.build_edit_scratch(&self.client_name, "*pi*");
-                    let _ = kak.send(&cmd);
-                    self.buffer_created = true;
-                }
-                let content = cache.full_content();
-                let _ = kak.set_buffer_content("*pi*", &content);
-                self.buffer_dirty = false;
             }
 
             // Check if PI exited
@@ -407,6 +446,8 @@ impl Server {
 
         // Cleanup
         pi.kill();
+        self.fifo_writer = None; // close write end
+        let _ = std::fs::remove_file(&self.fifo_path);
         let _ = std::fs::remove_file(&sock_path);
         let _ = std::fs::remove_file(session_dir.join("pid"));
         eprintln!("server shutdown complete");
@@ -418,7 +459,6 @@ impl Server {
         line: &str,
         kak: &KakSession,
         renderer: &Renderer,
-        cache: &mut ConversationCache,
         pending_text: &mut String,
         pending_bash: &mut String,
         in_bash_tool: &mut bool,
@@ -439,9 +479,12 @@ impl Server {
                 self.is_streaming = true;
                 let cmd = kak.build_set_option("pi_status", "[streaming]");
                 let _ = kak.send(&cmd);
+                // Ensure FIFO is open
+                if self.fifo_writer.is_none() {
+                    self.open_fifo(kak);
+                }
                 let header = renderer.format_pi_header();
-                cache.append(&header);
-                self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &header);
+                write_to_fifo(&mut self.fifo_writer, &header);
             }
             PiEvent::AgentEnd { .. } => {
                 self.is_streaming = false;
@@ -450,12 +493,10 @@ impl Server {
                 // Flush pending text
                 if !pending_text.is_empty() {
                     let text = std::mem::take(pending_text);
-                    cache.append(&text);
-                    self.buffer_dirty = true;
+                    write_to_fifo(&mut self.fifo_writer, &text);
                 }
                 debounce.reset();
-                cache.append("\n\n");
-                self.buffer_dirty = true;
+                write_to_fifo(&mut self.fifo_writer, "\n\n");
                 // Update token/cost stats
                 if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
                     let _ = pi.write_command(&json);
@@ -470,7 +511,10 @@ impl Server {
                     debounce.trigger();
                 }
                 AssistantMessageEvent::ThinkingDelta { delta } => {
-                    cache.append_thinking(&delta);
+                    if self.show_thinking {
+                        pending_text.push_str(&delta);
+                        debounce.trigger();
+                    }
                 }
                 _ => {}
             },
@@ -485,8 +529,7 @@ impl Server {
                     // Flush pending text first
                     if !pending_text.is_empty() {
                         let text = std::mem::take(pending_text);
-                        cache.append(&text);
-                        self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &text);
+                        write_to_fifo(&mut self.fifo_writer, &text);
                         debounce.reset();
                     }
                     *in_bash_tool = true;
@@ -497,8 +540,7 @@ impl Server {
                         .unwrap_or("");
                     let lang = lang_from_bash_cmd(command_str);
                     let header = renderer.format_bash_start(command_str, lang);
-                    cache.append(&header);
-                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &header);
+                    write_to_fifo(&mut self.fifo_writer, &header);
                 }
             }
             PiEvent::ToolExecutionUpdate {
@@ -526,14 +568,12 @@ impl Server {
                     // Flush pending bash
                     if !pending_bash.is_empty() {
                         let text = std::mem::take(pending_bash);
-                        cache.append(&text);
-                        self.buffer_dirty = true;
+                        write_to_fifo(&mut self.fifo_writer, &text);
                     }
                     *in_bash_tool = false;
                     let exit_code = if is_error { 1 } else { 0 };
                     let footer = renderer.format_bash_end(exit_code);
-                    cache.append(&footer);
-                    self.buffer_dirty = true;
+                    write_to_fifo(&mut self.fifo_writer, &footer);
                     debounce.reset();
                 } else if tool_name == "edit" || tool_name == "write" {
                     // Show file edit/write operations
@@ -543,8 +583,7 @@ impl Server {
                         .and_then(|p| p.as_str())
                         .unwrap_or("unknown");
                     let line = renderer.format_file_edit(path);
-                    cache.append(&line);
-                    self.buffer_dirty = true;
+                    write_to_fifo(&mut self.fifo_writer, &line);
                     // Auto-reload buffer
                     let reload_cmd = kak.build_reload_buffer(path);
                     let _ = kak.send(&reload_cmd);
@@ -570,8 +609,7 @@ impl Server {
                     if !content.is_empty() {
                         let lang = lang_from_path(path);
                         let section = renderer.format_read(&label, &content, lang);
-                        cache.append(&section);
-                        self.buffer_dirty = true;
+                        write_to_fifo(&mut self.fifo_writer, &section);
                     }
                 }
                 // glob, grep tools — silent (PI gathering context)
@@ -582,8 +620,7 @@ impl Server {
                 if !success {
                     let msg = error.as_deref().unwrap_or("unknown error");
                     let line = renderer.format_error(msg);
-                    cache.append(&line);
-                    self.buffer_dirty = true;
+                    write_to_fifo(&mut self.fifo_writer, &line);
                 } else {
                     // Extract useful info from successful responses
                     match command.as_str() {
@@ -711,7 +748,6 @@ impl Server {
         line: &str,
         kak: &KakSession,
         renderer: &Renderer,
-        cache: &mut ConversationCache,
         client_states: &mut ClientStates,
         _pending_text: &mut String,
         pi: &mut PiProcess,
@@ -737,17 +773,15 @@ impl Server {
                     format!("{ctx_str}\n\n{message}")
                 };
 
-                // Ensure *pi* buffer exists
-                if !self.buffer_created {
-                    let edit_cmd = kak.build_edit_scratch(&client, "*pi*");
-                    let _ = kak.send(&edit_cmd);
-                    self.buffer_created = true;
+                // Ensure FIFO buffer is open
+                if self.fifo_writer.is_none() {
+                    self.client_name = client.clone();
+                    self.open_fifo(kak);
                 }
 
-                // Append user section to buffer
+                // Write user section to FIFO
                 let user_section = renderer.format_user_section(&message);
-                cache.append(&user_section);
-                self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &user_section);
+                write_to_fifo(&mut self.fifo_writer, &user_section);
 
                 // Send to PI
                 let pi_cmd = if self.is_streaming {
@@ -784,18 +818,13 @@ impl Server {
                 }
             }
             KakMessage::NewSession { client } => {
-                cache.clear();
                 let pi_cmd = PiCommand::NewSession;
                 if let Ok(json) = serde_json::to_string(&pi_cmd) {
                     let _ = pi.write_command(&json);
                 }
-                // Delete and recreate *pi* buffer
-                let del_cmd = format!(
-                    "try %{{ delete-buffer *pi* }}; {}",
-                    kak.build_edit_scratch(&client, "*pi*")
-                );
-                let _ = kak.send(&del_cmd);
                 self.client_name = client;
+                // Close current FIFO, delete buffer, create new FIFO
+                self.reset_fifo(kak);
             }
             KakMessage::CycleThinking { .. } => {
                 let pi_cmd = PiCommand::CycleThinkingLevel;
@@ -846,8 +875,9 @@ impl Server {
                 }
             }
             KakMessage::ToggleThinking { .. } => {
-                let _showing = cache.toggle_thinking();
-                self.buffer_dirty = true;
+                self.show_thinking = !self.show_thinking;
+                let status = if self.show_thinking { "thinking: on" } else { "thinking: off" };
+                let _ = kak.send(&kak.build_set_option("pi_status", status));
             }
             KakMessage::GetStats { .. } => {
                 if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {

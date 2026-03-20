@@ -37,18 +37,14 @@ impl KakSession {
         Ok(())
     }
 
-    /// Replace the entire content of a buffer with new text.
-    ///
-    /// Strategy: set register `p` to the text, select all in buffer, paste to replace.
-    /// Uses single-quoted `set-register` which is safe for any content (braces, angles, etc.)
-    /// The `%{}` block only contains fixed key sequences, never user content.
-    pub fn set_buffer_content(&self, buffer: &str, text: &str) -> io::Result<()> {
-        let escaped_text = kak_escape(text);
-        let escaped_buffer = buffer.replace('\'', "''");
-        let cmd = format!(
-            "set-register p {escaped_text}\nevaluate-commands -buffer '{escaped_buffer}' %{{execute-keys -draft '%\"pR'}}"
-        );
-        self.send(&cmd)
+    /// Build an `edit -fifo` command that opens a FIFO buffer with auto-scroll.
+    pub fn build_edit_fifo(&self, client: &str, fifo_path: &str, buffer: &str) -> String {
+        let escaped_client = kak_escape(client);
+        let escaped_fifo = kak_escape(fifo_path);
+        let escaped_buffer = kak_escape(buffer);
+        format!(
+            "evaluate-commands -client {escaped_client} %{{ edit -fifo {escaped_fifo} -scroll {escaped_buffer}; set-option buffer filetype markdown }}"
+        )
     }
 
     /// Build an info command for a specific client.
