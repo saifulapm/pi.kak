@@ -45,9 +45,37 @@ fn main() {
             print!("{}", include_str!("../rc/pi.kak"));
         }
         Commands::Start { session, client, cwd } => {
-            eprintln!("start: session={session} client={client} cwd={cwd}");
-            // TODO: implement in Task 9
-            process::exit(1);
+            unsafe {
+                let pid = libc::fork();
+                if pid < 0 {
+                    eprintln!("fork failed");
+                    process::exit(1);
+                }
+                if pid > 0 {
+                    // Parent exits
+                    process::exit(0);
+                }
+                libc::setsid();
+            }
+            // Redirect stdout/stderr to log
+            let tmp = std::env::temp_dir();
+            let session_dir = tmp.join("kak-pi").join(&session);
+            let _ = std::fs::create_dir_all(&session_dir);
+            if let Ok(log_file) = std::fs::File::create(session_dir.join("log")) {
+                unsafe {
+                    let fd = std::os::unix::io::AsRawFd::as_raw_fd(&log_file);
+                    libc::dup2(fd, 1);
+                    libc::dup2(fd, 2);
+                }
+            }
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+            }
+            let mut srv = server::Server::new(session, client, cwd);
+            if let Err(e) = srv.run() {
+                eprintln!("server error: {e}");
+                process::exit(1);
+            }
         }
         Commands::Send { session, stdin, message } => {
             let msg = if stdin {

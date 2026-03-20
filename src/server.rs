@@ -1,4 +1,20 @@
+use std::collections::HashMap;
+use std::io::{self, Read};
 use std::time::{Duration, Instant};
+
+use mio::net::UnixListener;
+use mio::{Events, Interest, Poll, Token};
+
+use crate::kakoune::session::KakSession;
+use crate::kakoune::socket::KakMessage;
+use crate::kakoune::state::ClientStates;
+use crate::pi::process::PiProcess;
+use crate::pi::protocol::{AssistantMessageEvent, PiCommand, PiEvent, UiMethod};
+use crate::pi::renderer::{ConversationCache, Renderer};
+
+const UNIX_LISTENER: Token = Token(0);
+const PI_STDOUT: Token = Token(1);
+const CLIENT_BASE: usize = 2;
 
 /// Accumulates bytes and yields complete newline-terminated JSONL lines.
 pub struct LineBuffer {
@@ -90,6 +106,567 @@ impl Server {
             cwd,
             is_streaming: false,
             running: true,
+        }
+    }
+
+    pub fn run(&mut self) -> io::Result<()> {
+        // Session dir
+        let tmp = std::env::temp_dir();
+        let session_dir = tmp.join("kak-pi").join(&self.session_name);
+        std::fs::create_dir_all(&session_dir)?;
+
+        // PID file
+        std::fs::write(session_dir.join("pid"), std::process::id().to_string())?;
+
+        // Socket — remove stale
+        let sock_path = session_dir.join("sock");
+        let _ = std::fs::remove_file(&sock_path);
+
+        // Bind unix listener
+        let std_listener = std::os::unix::net::UnixListener::bind(&sock_path)?;
+        std_listener.set_nonblocking(true)?;
+        let mut listener = UnixListener::from_std(std_listener);
+
+        // Spawn PI
+        let log_file = std::fs::File::create(session_dir.join("pi.log")).ok();
+        let mut pi = PiProcess::spawn_pi(&self.cwd, log_file)?;
+
+        // Set PI stdout non-blocking
+        let pi_fd = pi.stdout_fd();
+        unsafe {
+            let flags = libc::fcntl(pi_fd, libc::F_GETFL);
+            libc::fcntl(pi_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+
+        // mio Poll setup
+        let mut poll = Poll::new()?;
+        let mut events = Events::with_capacity(64);
+
+        poll.registry()
+            .register(&mut listener, UNIX_LISTENER, Interest::READABLE)?;
+
+        let mut pi_source = mio::unix::SourceFd(&pi_fd);
+        poll.registry()
+            .register(&mut pi_source, PI_STDOUT, Interest::READABLE)?;
+
+        // Kakoune session helper
+        let kak = KakSession::new(&self.session_name);
+        let renderer = Renderer::new();
+        let mut cache = ConversationCache::new();
+        let mut client_states = ClientStates::new();
+
+        // Line buffers
+        let mut pi_line_buf = LineBuffer::new();
+        let mut client_buffers: HashMap<usize, (mio::net::UnixStream, LineBuffer)> = HashMap::new();
+        let mut next_client_token: usize = CLIENT_BASE;
+
+        // Pending text buffers
+        let mut pending_text = String::new();
+        let mut pending_bash = String::new();
+        let mut in_bash_tool = false;
+
+        // Debounce timer for buffer flushes
+        let mut debounce = DebounceTimer::new(Duration::from_millis(30));
+
+        eprintln!("server running for session={}", self.session_name);
+
+        while self.running {
+            let timeout = if debounce.is_pending() {
+                Duration::from_millis(50)
+            } else {
+                Duration::from_millis(500)
+            };
+
+            poll.poll(&mut events, Some(timeout))?;
+
+            for event in events.iter() {
+                match event.token() {
+                    UNIX_LISTENER => {
+                        // Accept all pending connections
+                        loop {
+                            match listener.accept() {
+                                Ok((mut stream, _)) => {
+                                    let tok = next_client_token;
+                                    next_client_token += 1;
+                                    poll.registry().register(
+                                        &mut stream,
+                                        Token(tok),
+                                        Interest::READABLE,
+                                    )?;
+                                    client_buffers
+                                        .insert(tok, (stream, LineBuffer::new()));
+                                }
+                                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                                Err(e) => {
+                                    eprintln!("accept error: {e}");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    PI_STDOUT => {
+                        let mut buf = [0u8; 8192];
+                        loop {
+                            match pi.read_stdout(&mut buf) {
+                                Ok(0) => {
+                                    eprintln!("PI stdout closed");
+                                    self.running = false;
+                                    break;
+                                }
+                                Ok(n) => {
+                                    pi_line_buf.push(&buf[..n]);
+                                }
+                                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                                Err(e) => {
+                                    eprintln!("PI read error: {e}");
+                                    self.running = false;
+                                    break;
+                                }
+                            }
+                        }
+                        let lines: Vec<String> = pi_line_buf.drain_lines().collect();
+                        for line in lines {
+                            Self::handle_pi_event(
+                                self,
+                                &line,
+                                &kak,
+                                &renderer,
+                                &mut cache,
+                                &mut pending_text,
+                                &mut pending_bash,
+                                &mut in_bash_tool,
+                                &mut debounce,
+                                &mut pi,
+                            );
+                        }
+                    }
+                    token => {
+                        let tok = token.0;
+                        if let Some((stream, lb)) = client_buffers.get_mut(&tok) {
+                            let mut buf = [0u8; 4096];
+                            let closed = loop {
+                                match stream.read(&mut buf) {
+                                    Ok(0) => break true,
+                                    Ok(n) => lb.push(&buf[..n]),
+                                    Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
+                                        break false
+                                    }
+                                    Err(_) => break true,
+                                }
+                            };
+                            let lines: Vec<String> = lb.drain_lines().collect();
+                            for line in lines {
+                                Self::handle_kak_message_static(
+                                    self,
+                                    &line,
+                                    &kak,
+                                    &renderer,
+                                    &mut cache,
+                                    &mut client_states,
+                                    &mut pending_text,
+                                    &mut pi,
+                                );
+                            }
+                            if closed {
+                                if let Some((mut s, _)) = client_buffers.remove(&tok) {
+                                    let _ = poll.registry().deregister(&mut s);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Debounced buffer flush
+            if debounce.should_fire() {
+                if !pending_text.is_empty() {
+                    let text = std::mem::take(&mut pending_text);
+                    cache.append(&text);
+                    let cmd = kak.build_append_to_buffer("*pi*", &text);
+                    let _ = kak.send(&cmd);
+                }
+                if !pending_bash.is_empty() {
+                    let text = std::mem::take(&mut pending_bash);
+                    let cmd = kak.build_append_to_buffer("*pi*", &text);
+                    let _ = kak.send(&cmd);
+                }
+                debounce.reset();
+            }
+
+            // Check if PI exited
+            if let Ok(Some(_status)) = pi.try_wait() {
+                eprintln!("PI process exited");
+                self.running = false;
+            }
+        }
+
+        // Cleanup
+        pi.kill();
+        let _ = std::fs::remove_file(&sock_path);
+        let _ = std::fs::remove_file(session_dir.join("pid"));
+        eprintln!("server shutdown complete");
+        Ok(())
+    }
+
+    fn handle_pi_event(
+        &mut self,
+        line: &str,
+        kak: &KakSession,
+        renderer: &Renderer,
+        cache: &mut ConversationCache,
+        pending_text: &mut String,
+        pending_bash: &mut String,
+        in_bash_tool: &mut bool,
+        debounce: &mut DebounceTimer,
+        pi: &mut PiProcess,
+    ) {
+        let event: PiEvent = match serde_json::from_str(line) {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("failed to parse PI event: {e}: {line}");
+                return;
+            }
+        };
+
+        match event {
+            PiEvent::AgentStart => {
+                self.is_streaming = true;
+                let cmd = kak.build_set_option("pi_status", "[streaming]");
+                let _ = kak.send(&cmd);
+                let header = renderer.format_pi_header();
+                cache.append(&header);
+                let cmd = kak.build_append_to_buffer("*pi*", &header);
+                let _ = kak.send(&cmd);
+            }
+            PiEvent::AgentEnd { .. } => {
+                self.is_streaming = false;
+                let cmd = kak.build_set_option("pi_status", "");
+                let _ = kak.send(&cmd);
+                // Flush pending text
+                if !pending_text.is_empty() {
+                    let text = std::mem::take(pending_text);
+                    cache.append(&text);
+                    let cmd = kak.build_append_to_buffer("*pi*", &text);
+                    let _ = kak.send(&cmd);
+                }
+                debounce.reset();
+                let sep = renderer.format_separator();
+                cache.append(&sep);
+                let cmd = kak.build_append_to_buffer("*pi*", &sep);
+                let _ = kak.send(&cmd);
+            }
+            PiEvent::MessageUpdate {
+                assistant_message_event,
+                ..
+            } => match assistant_message_event {
+                AssistantMessageEvent::TextDelta { delta } => {
+                    pending_text.push_str(&delta);
+                    debounce.trigger();
+                }
+                AssistantMessageEvent::ThinkingDelta { delta } => {
+                    cache.append_thinking(&delta);
+                }
+                _ => {}
+            },
+            PiEvent::ToolExecutionStart {
+                tool_name, args, ..
+            } => {
+                if tool_name == "Bash" || tool_name == "bash" {
+                    // Flush pending text first
+                    if !pending_text.is_empty() {
+                        let text = std::mem::take(pending_text);
+                        cache.append(&text);
+                        let cmd = kak.build_append_to_buffer("*pi*", &text);
+                        let _ = kak.send(&cmd);
+                        debounce.reset();
+                    }
+                    *in_bash_tool = true;
+                    let command_str = args
+                        .as_ref()
+                        .and_then(|a| a.get("command"))
+                        .and_then(|c| c.as_str())
+                        .unwrap_or("");
+                    let header = renderer.format_bash_start(command_str);
+                    cache.append(&header);
+                    let cmd = kak.build_append_to_buffer("*pi*", &header);
+                    let _ = kak.send(&cmd);
+                }
+            }
+            PiEvent::ToolExecutionUpdate {
+                tool_name,
+                partial_result,
+                ..
+            } => {
+                if (tool_name == "Bash" || tool_name == "bash") && *in_bash_tool {
+                    if let Some(pr) = partial_result {
+                        let content = pr
+                            .get("content")
+                            .and_then(|c| c.as_str())
+                            .unwrap_or_else(|| pr.as_str().unwrap_or(""));
+                        let truncated = renderer.truncate_output(content, 50_000);
+                        *pending_bash = truncated;
+                        debounce.trigger();
+                    }
+                }
+            }
+            PiEvent::ToolExecutionEnd {
+                tool_name, result, ..
+            } => {
+                if tool_name == "Bash" || tool_name == "bash" {
+                    // Flush pending bash
+                    if !pending_bash.is_empty() {
+                        let text = std::mem::take(pending_bash);
+                        cache.append(&text);
+                        let cmd = kak.build_append_to_buffer("*pi*", &text);
+                        let _ = kak.send(&cmd);
+                    }
+                    *in_bash_tool = false;
+                    let exit_code = result
+                        .as_ref()
+                        .and_then(|r| r.get("exitCode"))
+                        .and_then(|c| c.as_i64())
+                        .unwrap_or(0) as i32;
+                    let footer = renderer.format_bash_end(exit_code);
+                    cache.append(&footer);
+                    let cmd = kak.build_append_to_buffer("*pi*", &footer);
+                    let _ = kak.send(&cmd);
+                    debounce.reset();
+                } else {
+                    // File edit tool
+                    let path = result
+                        .as_ref()
+                        .and_then(|r| r.get("path"))
+                        .and_then(|p| p.as_str())
+                        .unwrap_or(&tool_name);
+                    let line = renderer.format_file_edit(path);
+                    cache.append(&line);
+                    let cmd = kak.build_append_to_buffer("*pi*", &line);
+                    let _ = kak.send(&cmd);
+                    // Auto-reload buffer
+                    let reload_cmd = kak.build_reload_buffer(path);
+                    let _ = kak.send(&reload_cmd);
+                }
+            }
+            PiEvent::Response {
+                success, error, ..
+            } => {
+                if !success {
+                    let msg = error.as_deref().unwrap_or("unknown error");
+                    let line = renderer.format_error(msg);
+                    cache.append(&line);
+                    let cmd = kak.build_append_to_buffer("*pi*", &line);
+                    let _ = kak.send(&cmd);
+                }
+            }
+            PiEvent::ExtensionUiRequest(req) => {
+                Self::handle_ui_request(&req.id, &req.method, kak, &self.client_name, pi);
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_kak_message_static(
+        &mut self,
+        line: &str,
+        kak: &KakSession,
+        renderer: &Renderer,
+        cache: &mut ConversationCache,
+        client_states: &mut ClientStates,
+        _pending_text: &mut String,
+        pi: &mut PiProcess,
+    ) {
+        let msg: KakMessage = match serde_json::from_str(line) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("failed to parse kak message: {e}: {line}");
+                return;
+            }
+        };
+
+        match msg {
+            KakMessage::Prompt {
+                message,
+                client,
+                context,
+            } => {
+                let ctx_str = ClientStates::format_context(&context);
+                let full_message = if ctx_str.is_empty() {
+                    message.clone()
+                } else {
+                    format!("{ctx_str}\n\n{message}")
+                };
+
+                // Append user section to buffer
+                let user_section = renderer.format_user_section(&message);
+                cache.append(&user_section);
+                let cmd = kak.build_append_to_buffer("*pi*", &user_section);
+                let _ = kak.send(&cmd);
+
+                // Send to PI
+                let pi_cmd = if self.is_streaming {
+                    PiCommand::FollowUp {
+                        message: full_message,
+                    }
+                } else {
+                    PiCommand::Prompt {
+                        id: None,
+                        message: full_message,
+                        streaming_behavior: None,
+                    }
+                };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::Steer { message, client } => {
+                let pi_cmd = if self.is_streaming {
+                    PiCommand::Steer { message }
+                } else {
+                    PiCommand::FollowUp { message }
+                };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::Abort { .. } => {
+                let pi_cmd = PiCommand::Abort;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+            }
+            KakMessage::NewSession { client } => {
+                cache.clear();
+                let pi_cmd = PiCommand::NewSession;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                // Delete and recreate *pi* buffer
+                let del_cmd = format!(
+                    "try %{{ delete-buffer *pi* }}; {}",
+                    kak.build_edit_scratch(&client, "*pi*")
+                );
+                let _ = kak.send(&del_cmd);
+                self.client_name = client;
+            }
+            KakMessage::CycleThinking { .. } => {
+                let pi_cmd = PiCommand::CycleThinkingLevel;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+            }
+            KakMessage::Compact { .. } => {
+                let pi_cmd = PiCommand::Compact {
+                    custom_instructions: None,
+                };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+            }
+            KakMessage::SetModel {
+                provider,
+                model_id,
+                client,
+            } => {
+                let pi_cmd = PiCommand::SetModel {
+                    provider,
+                    model_id,
+                };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::State(state) => {
+                client_states.update(state);
+            }
+            KakMessage::UiResponse {
+                id,
+                value,
+                confirmed,
+                cancelled,
+                ..
+            } => {
+                let pi_cmd = PiCommand::ExtensionUiResponse {
+                    id,
+                    value,
+                    confirmed,
+                    cancelled,
+                };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+            }
+            KakMessage::ToggleThinking { client } => {
+                let showing = cache.toggle_thinking();
+                // Re-render buffer from full_content
+                let content = cache.full_content();
+                // Delete and recreate *pi* with full content
+                let del_cmd = format!(
+                    "try %{{ delete-buffer *pi* }}; {}",
+                    kak.build_edit_scratch(&client, "*pi*")
+                );
+                let _ = kak.send(&del_cmd);
+                if !content.is_empty() {
+                    let cmd = kak.build_append_to_buffer("*pi*", &content);
+                    let _ = kak.send(&cmd);
+                }
+                let status = if showing { "[thinking visible]" } else { "" };
+                let cmd = kak.build_set_option("pi_thinking", status);
+                let _ = kak.send(&cmd);
+            }
+            KakMessage::Shutdown { .. } => {
+                self.running = false;
+            }
+        }
+    }
+
+    fn handle_ui_request(
+        id: &str,
+        method: &UiMethod,
+        kak: &KakSession,
+        client: &str,
+        _pi: &mut PiProcess,
+    ) {
+        match method {
+            UiMethod::Select {
+                title: _,
+                options,
+                ..
+            } => {
+                let menu_options: Vec<(String, String)> = options
+                    .iter()
+                    .map(|opt| {
+                        let cmd = format!("pi-ui-respond {id} {opt}");
+                        (opt.clone(), cmd)
+                    })
+                    .collect();
+                let cmd = kak.build_menu(client, &menu_options);
+                let _ = kak.send(&cmd);
+            }
+            UiMethod::Confirm { title, .. } => {
+                let on_accept =
+                    format!("pi-ui-respond-confirm {id} %val{{text}}");
+                let prompt = format!("{title} (y/n): ");
+                let cmd = kak.build_prompt(client, &prompt, &on_accept);
+                let _ = kak.send(&cmd);
+            }
+            UiMethod::Input { title, .. } => {
+                let on_accept = format!("pi-ui-respond {id} %val{{text}}");
+                let cmd = kak.build_prompt(client, title, &on_accept);
+                let _ = kak.send(&cmd);
+            }
+            UiMethod::Notify { message, .. } => {
+                let cmd = kak.build_info(client, "PI", message);
+                let _ = kak.send(&cmd);
+            }
+            UiMethod::SetStatus { status_text, .. } => {
+                let text = status_text.as_deref().unwrap_or("");
+                let cmd = kak.build_set_option("pi_status", text);
+                let _ = kak.send(&cmd);
+            }
+            _ => {}
         }
     }
 }
