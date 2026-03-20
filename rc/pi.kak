@@ -3,7 +3,10 @@
 
 require-module menu
 
-declare-option str pi_status ""
+declare-option -hidden str pi_status ""
+declare-option -hidden str pi_model ""
+declare-option -hidden str pi_thinking ""
+declare-option -hidden str pi_tokens ""
 
 # ---------------------------------------------------------------------------
 # Faces for *pi* buffer labels
@@ -22,6 +25,7 @@ face global PiToolLabel +diF@comment   # comment color, dim italic, final
 
 hook global BufCreate \*pi\* %{
     set-option buffer filetype markdown
+    set-option buffer modelinefmt '{StatusLineMode}PI{StatusLine} %opt{pi_status} {StatusLineInfo}%opt{pi_model}{StatusLine} {StatusLineValue}%opt{pi_thinking}{StatusLine} %opt{pi_tokens} {{mode_info}}'
 }
 
 # Inline highlights on top of markdown — applied per window
@@ -225,6 +229,13 @@ define-command pi-thinking -docstring 'Cycle PI thinking level' %{
 define-command pi-compact -docstring 'Compact PI conversation context' %{
   nop %sh{
     printf '{"type":"compact","client":"%s"}' "$kak_client" \
+      | kak-pi send --session "$kak_session" --stdin &
+  }
+}
+
+define-command pi-stats -docstring 'Refresh token usage and cost in statusline' %{
+  nop %sh{
+    printf '{"type":"get-stats","client":"%s"}' "$kak_client" \
       | kak-pi send --session "$kak_session" --stdin &
   }
 }

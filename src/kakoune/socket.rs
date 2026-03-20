@@ -68,6 +68,10 @@ pub enum KakMessage {
     ToggleThinking {
         client: String,
     },
+    #[serde(rename = "get-stats")]
+    GetStats {
+        client: String,
+    },
     Shutdown {
         client: String,
     },

@@ -254,6 +254,11 @@ impl Server {
 
         eprintln!("server running for session={}", self.session_name);
 
+        // Request initial state (model, thinking level)
+        if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
+            let _ = pi.write_command(&json);
+        }
+
         while self.running {
             let timeout = if debounce.is_pending() {
                 Duration::from_millis(50)
@@ -442,11 +447,15 @@ impl Server {
                 if !pending_text.is_empty() {
                     let text = std::mem::take(pending_text);
                     cache.append(&text);
-                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &text);
+                    self.buffer_dirty = true;
                 }
                 debounce.reset();
                 cache.append("\n\n");
                 self.buffer_dirty = true;
+                // Update token/cost stats
+                if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
+                    let _ = pi.write_command(&json);
+                }
             }
             PiEvent::MessageUpdate {
                 assistant_message_event,
@@ -564,14 +573,78 @@ impl Server {
                 // glob, grep tools — silent (PI gathering context)
             }
             PiEvent::Response {
-                success, error, ..
+                success, error, command, data, ..
             } => {
                 if !success {
                     let msg = error.as_deref().unwrap_or("unknown error");
                     let line = renderer.format_error(msg);
                     cache.append(&line);
-                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &line);
+                    self.buffer_dirty = true;
+                } else {
+                    // Extract useful info from successful responses
+                    match command.as_str() {
+                        "get_state" => {
+                            if let Some(d) = data.as_ref() {
+                                // Model name
+                                if let Some(model_name) = d.get("model")
+                                    .and_then(|m| m.get("name"))
+                                    .and_then(|n| n.as_str())
+                                {
+                                    let _ = kak.send(&kak.build_set_option("pi_model", model_name));
+                                }
+                                // Thinking level
+                                if let Some(level) = d.get("thinkingLevel").and_then(|l| l.as_str()) {
+                                    let val = format!("think:{level}");
+                                    let _ = kak.send(&kak.build_set_option("pi_thinking", &val));
+                                }
+                            }
+                        }
+                        "set_model" | "cycle_model" => {
+                            if let Some(d) = data.as_ref() {
+                                let name = d.get("name")
+                                    .or_else(|| d.get("model").and_then(|m| m.get("name")))
+                                    .and_then(|n| n.as_str())
+                                    .unwrap_or("");
+                                let _ = kak.send(&kak.build_set_option("pi_model", name));
+                            }
+                        }
+                        "cycle_thinking_level" => {
+                            if let Some(d) = data.as_ref() {
+                                if let Some(level) = d.get("level").and_then(|l| l.as_str()) {
+                                    let val = format!("think:{level}");
+                                    let _ = kak.send(&kak.build_set_option("pi_thinking", &val));
+                                }
+                            }
+                        }
+                        "get_session_stats" => {
+                            if let Some(d) = data.as_ref() {
+                                let cost = d.get("cost").and_then(|c| c.as_f64()).unwrap_or(0.0);
+                                let total = d.get("tokens")
+                                    .and_then(|t| t.get("total"))
+                                    .and_then(|t| t.as_u64())
+                                    .unwrap_or(0);
+                                let val = format!("${cost:.4} {total}tok");
+                                let _ = kak.send(&kak.build_set_option("pi_tokens", &val));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
+            }
+            PiEvent::AutoCompactionStart { .. } => {
+                let _ = kak.send(&kak.build_set_option("pi_status", "[compacting...]"));
+            }
+            PiEvent::AutoCompactionEnd { .. } => {
+                let status = if self.is_streaming { "[streaming]" } else { "" };
+                let _ = kak.send(&kak.build_set_option("pi_status", status));
+            }
+            PiEvent::AutoRetryStart { attempt, max_attempts, .. } => {
+                let val = format!("[retry {attempt}/{max_attempts}]");
+                let _ = kak.send(&kak.build_set_option("pi_status", &val));
+            }
+            PiEvent::AutoRetryEnd { .. } => {
+                let status = if self.is_streaming { "[streaming]" } else { "" };
+                let _ = kak.send(&kak.build_set_option("pi_status", status));
             }
             PiEvent::ExtensionUiRequest(req) => {
                 Self::handle_ui_request(&req.id, &req.method, kak, &self.client_name, pi);
@@ -722,6 +795,11 @@ impl Server {
             KakMessage::ToggleThinking { .. } => {
                 let _showing = cache.toggle_thinking();
                 self.buffer_dirty = true;
+            }
+            KakMessage::GetStats { .. } => {
+                if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
+                    let _ = pi.write_command(&json);
+                }
             }
             KakMessage::Shutdown { .. } => {
                 self.running = false;

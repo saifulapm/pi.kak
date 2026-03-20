@@ -45,6 +45,8 @@ pub enum PiCommand {
         )]
         custom_instructions: Option<String>,
     },
+    #[serde(rename = "get_session_stats")]
+    GetSessionStats,
     #[serde(rename = "extension_ui_response")]
     ExtensionUiResponse {
         id: String,
@@ -128,9 +130,31 @@ pub enum PiEvent {
         is_error: bool,
     },
     #[serde(rename = "auto_compaction_start")]
-    AutoCompactionStart,
+    AutoCompactionStart {
+        #[serde(default)]
+        reason: Option<String>,
+    },
     #[serde(rename = "auto_compaction_end")]
-    AutoCompactionEnd,
+    AutoCompactionEnd {
+        #[serde(default)]
+        aborted: bool,
+    },
+    #[serde(rename = "auto_retry_start")]
+    AutoRetryStart {
+        #[serde(default)]
+        attempt: u32,
+        #[serde(rename = "maxAttempts", default)]
+        max_attempts: u32,
+        #[serde(rename = "delayMs", default)]
+        delay_ms: u64,
+    },
+    #[serde(rename = "auto_retry_end")]
+    AutoRetryEnd {
+        #[serde(default)]
+        success: bool,
+        #[serde(default)]
+        attempt: u32,
+    },
     #[serde(rename = "extension_ui_request")]
     ExtensionUiRequest(ExtensionUiRequest),
     #[serde(rename = "extension_error")]
