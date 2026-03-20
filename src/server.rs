@@ -364,8 +364,6 @@ impl Server {
                 }
                 debounce.reset();
                 cache.append("\n");
-                let sep = renderer.format_separator();
-                cache.append(&sep);
                 self.buffer_dirty = true;
             }
             PiEvent::MessageUpdate {
