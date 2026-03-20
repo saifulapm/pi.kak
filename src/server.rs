@@ -466,7 +466,6 @@ impl Server {
             } => {
                 // Save args for use in ToolExecutionEnd
                 if let Some(a) = &args {
-                    eprintln!("tool_start: {tool_name} args={a}");
                     pending_tool_args.insert(tool_call_id.clone(), a.clone());
                 }
                 if tool_name == "Bash" || tool_name == "bash" {
