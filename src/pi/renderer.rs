@@ -1,3 +1,12 @@
+fn shorten_path(path: &str) -> String {
+    if let Some(home) = std::env::var("HOME").ok() {
+        if let Some(rest) = path.strip_prefix(&home) {
+            return format!("~{rest}");
+        }
+    }
+    path.to_string()
+}
+
 pub struct Renderer {}
 
 impl Renderer {
@@ -26,7 +35,8 @@ impl Renderer {
     }
 
     pub fn format_read(&self, path: &str, content: &str, lang: &str) -> String {
-        format!("*`read {path}`*\n```{lang}\n{content}\n```\n\n")
+        let short = shorten_path(path);
+        format!("*`read {short}`*\n```{lang}\n{content}\n```\n\n")
     }
 
     pub fn format_file_edit(&self, path: &str) -> String {

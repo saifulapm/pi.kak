@@ -247,6 +247,7 @@ impl Server {
         let mut pending_text = String::new();
         let mut pending_bash = String::new();
         let mut in_bash_tool = false;
+        let mut pending_tool_args: HashMap<String, serde_json::Value> = HashMap::new();
 
         // Debounce timer for buffer flushes
         let mut debounce = DebounceTimer::new(Duration::from_millis(30));
@@ -320,6 +321,7 @@ impl Server {
                                 &mut in_bash_tool,
                                 &mut debounce,
                                 &mut pi,
+                                &mut pending_tool_args,
                             );
                         }
                     }
@@ -413,6 +415,7 @@ impl Server {
         in_bash_tool: &mut bool,
         debounce: &mut DebounceTimer,
         pi: &mut PiProcess,
+        pending_tool_args: &mut HashMap<String, serde_json::Value>,
     ) {
         let event: PiEvent = match serde_json::from_str(line) {
             Ok(e) => e,
@@ -459,8 +462,12 @@ impl Server {
                 _ => {}
             },
             PiEvent::ToolExecutionStart {
-                tool_name, args, ..
+                tool_call_id, tool_name, args, ..
             } => {
+                // Save args for use in ToolExecutionEnd
+                if let Some(a) = &args {
+                    pending_tool_args.insert(tool_call_id.clone(), a.clone());
+                }
                 if tool_name == "Bash" || tool_name == "bash" {
                     // Flush pending text first
                     if !pending_text.is_empty() {
@@ -499,8 +506,9 @@ impl Server {
                 }
             }
             PiEvent::ToolExecutionEnd {
-                tool_name, result, is_error, ..
+                tool_call_id, tool_name, result, is_error, ..
             } => {
+                let saved_args = pending_tool_args.remove(&tool_call_id);
                 if tool_name == "Bash" || tool_name == "bash" {
                     // Flush pending bash
                     if !pending_bash.is_empty() {
@@ -527,20 +535,21 @@ impl Server {
                     // Auto-reload buffer
                     let reload_cmd = kak.build_reload_buffer(path);
                     let _ = kak.send(&reload_cmd);
-                } else if tool_name == "read" {
-                    // Show read tool output with language-specific code fence
-                    if let Some(res) = result.as_ref() {
-                        let path = res.get("filePath")
-                            .or_else(|| res.get("path"))
-                            .and_then(|p| p.as_str())
-                            .unwrap_or("file");
-                        let content = extract_text_content(res);
-                        if !content.is_empty() {
-                            let lang = lang_from_path(path);
-                            let section = renderer.format_read(path, &content, lang);
-                            cache.append(&section);
-                            self.buffer_dirty = true;
-                        }
+                } else if tool_name == "read" || tool_name == "Read" {
+                    // Get file path from saved args (ToolExecutionStart)
+                    let path = saved_args.as_ref()
+                        .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
+                        .and_then(|p| p.as_str())
+                        .unwrap_or("file");
+                    // Get content from result
+                    let content = result.as_ref()
+                        .map(|r| extract_text_content(r))
+                        .unwrap_or_default();
+                    if !content.is_empty() {
+                        let lang = lang_from_path(path);
+                        let section = renderer.format_read(path, &content, lang);
+                        cache.append(&section);
+                        self.buffer_dirty = true;
                     }
                 }
                 // glob, grep tools — silent (PI gathering context)
