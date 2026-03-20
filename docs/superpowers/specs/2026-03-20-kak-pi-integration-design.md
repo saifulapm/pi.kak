@@ -40,7 +40,7 @@ Unlike kak-claude (which adapts Claude Code's MCP protocol where the AI reaches 
 ```
 eval %sh{ kak-pi init }
 ```
-This defines all `:pi-*` commands and hooks in the Kakoune session.
+This defines all `:pi-*` commands and hooks in the Kakoune session. The init script includes `require-module menu` (needed for `select` UI), `declare-option str pi_status ""`, and all command/hook definitions.
 
 **`kak-pi start --session <name> --client <name> --cwd <dir>`** — spawns the daemon.
 
@@ -133,7 +133,11 @@ All messages from Kakoune include the `client` field so the daemon knows where t
 
 ### The `*pi*` Buffer
 
-All PI output renders in a dedicated `*pi*` scratch buffer. Append-only during a conversation, with visual sections:
+All PI output renders in a dedicated `*pi*` scratch buffer created via `edit -scratch *pi*`. Append-only during a conversation. Text is appended via `kak -p` using:
+```
+evaluate-commands -buffer '*pi*' %{ execute-keys -draft 'gjo<text><esc>' }
+```
+The `-draft` flag preserves the user's cursor/selection. Visual sections:
 
 ```
 ── You ──────────────────────────────
@@ -162,15 +166,19 @@ All tests pass. The fix looks correct.
 | `tool_execution_end` (bash) | Close with `── exit <code> ──` |
 | `tool_execution_end` (file edit) | One-liner `── edit: <path> ──` with changed line summary |
 | `agent_start` | Open `── PI ──` section |
-| `agent_end` | Visual separator, scroll to bottom |
+| `agent_end` | Visual separator, move cursor to last line |
 
 ### Debouncing
 
 Text deltas arrive rapidly. Buffer updates batched at ~100ms intervals — collect deltas, apply as one `kak -p` command.
 
-### Scrolling
+### Cursor Tracking
 
-After each buffer update, scroll to bottom — but only if user's cursor is already at the end. Don't steal focus if user is reading earlier output.
+After each buffer update, move cursor to last line (`execute-keys gj`) — but only if the user's cursor was already at the end. Don't move cursor if user is reading earlier output. Uses `execute-keys -draft` for buffer modifications to avoid disrupting user's cursor position during edits.
+
+### Design Note: FIFO vs `kak -p` for Rendering
+
+Kakoune supports FIFO buffers (`edit -fifo <pipe> -scroll *pi*`) which auto-append and auto-scroll — ideal for streaming. However, FIFO buffers are append-only: the daemon cannot modify earlier content (e.g., toggle thinking blocks, insert section separators retroactively). We use `kak -p` with `execute-keys -draft` for full control over buffer content. FIFO could be explored as an optimization for bash output streaming in the future.
 
 ### Output Limits
 
@@ -238,10 +246,11 @@ PI's `extension_ui_request` events are translated to native Kakoune UI.
 
 ### Dialog Methods (require response)
 
-**`select`** → Kakoune `menu`:
+**`select`** → Kakoune `menu` command (requires `require-module menu` in init script):
 ```
 menu "Allow" "pi-ui-respond uuid-1 Allow" "Block" "pi-ui-respond uuid-1 Block"
 ```
+Note: `menu` is not a built-in — it's a standard module that presents options as a fuzzy-match prompt with completions, not a popup dialog.
 
 **`confirm`** → Kakoune `prompt`:
 ```
