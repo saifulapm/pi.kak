@@ -1,6 +1,7 @@
 mod client;
 mod kakoune;
 mod pi;
+mod server;
 
 use clap::{Parser, Subcommand};
 use std::process;
