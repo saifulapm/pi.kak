@@ -19,17 +19,18 @@ face global PiError    +b@Error      # inherits error colors + bold
 # Highlighters for *pi* buffer
 # ---------------------------------------------------------------------------
 
+# Set filetype to markdown for PI's response content (headers, bold, code, tables)
 hook global BufCreate \*pi\* %{
-    # You: label line
-    add-highlighter buffer/pi-you     regex '^You: [^\n]*' 0:PiYou
-    # PI: label line
-    add-highlighter buffer/pi-pi      regex '^PI:$' 0:PiAssistant
-    # $ command lines
-    add-highlighter buffer/pi-tool    regex '^\$ [^\n]*' 0:PiToolCmd
-    # [edited ...], [created ...], [exit ...]
-    add-highlighter buffer/pi-info    regex '^\[[^\]]+\]$' 0:PiToolInfo
-    # [error: ...]
-    add-highlighter buffer/pi-error   regex '^\[error:[^\]]+\]$' 0:PiError
+    set-option buffer filetype markdown
+}
+
+# Add pi-specific highlighters on top of markdown highlighting
+hook global WinDisplay \*pi\* %{
+    add-highlighter -override window/pi-you     regex '^You: [^\n]*' 0:PiYou
+    add-highlighter -override window/pi-pi      regex '^PI:$' 0:PiAssistant
+    add-highlighter -override window/pi-tool    regex '^\$ [^\n]*' 0:PiToolCmd
+    add-highlighter -override window/pi-info    regex '^\[[^\]]+\]$' 0:PiToolInfo
+    add-highlighter -override window/pi-error   regex '^\[error:[^\]]+\]$' 0:PiError
 }
 
 # ---------------------------------------------------------------------------
