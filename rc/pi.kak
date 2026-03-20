@@ -266,11 +266,13 @@ define-command -hidden pi-send-with-action -params 1 %{
 }
 
 define-command -hidden pi-navigate %{
-  evaluate-commands %sh{
-    line="$kak_selection"
+  evaluate-commands -save-regs l %{
+    execute-keys 'x"ly'
+    evaluate-commands %sh{
+      line="$kak_reg_l"
 
     # Match: *`read path`* or *`read path:start-end`*
-    read_path=$(printf '%s' "$line" | sed -n 's/^\*`read \(.*\)`\*$/\1/p')
+    read_path=$(printf '%s' "$line" | sed -n 's/^\*`read \(.*\)`\*.*$/\1/p')
     if [ -n "$read_path" ]; then
       file=$(printf '%s' "$read_path" | sed 's/:[0-9-]*$//')
       start_line=$(printf '%s' "$read_path" | sed -n 's/.*:\([0-9]*\).*/\1/p')
@@ -288,12 +290,26 @@ define-command -hidden pi-navigate %{
       exit
     fi
 
+    # Match: *`$ command`*
+    bash_cmd=$(printf '%s' "$line" | sed -n 's/^\*`\$ \(.*\)`\*.*$/\1/p')
+    if [ -n "$bash_cmd" ]; then
+      # Look for expand file for this line
+      tmpdir="${TMPDIR:-/tmp}"
+      expand_file="$tmpdir/kak-pi/$kak_session/expand/$kak_cursor_line"
+      if [ -f "$expand_file" ]; then
+        printf "edit -scratch '*pi-expand*'\n"
+        printf "execute-keys '%%d|cat %s<ret>'\n" "$expand_file"
+      fi
+      exit
+    fi
+
     # Match: *edited `path`* or *created `path`*
     path=$(printf '%s' "$line" | sed -n 's/^\*\(edited\|created\) `\(.*\)`\*$/\2/p')
     if [ -n "$path" ] && [ -f "$path" ]; then
       escaped=$(printf '%s' "$path" | sed "s/'/''/g")
       printf "edit '%s'\n" "$escaped"
     fi
+    }
   }
 }
 
