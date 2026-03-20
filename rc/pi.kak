@@ -9,11 +9,12 @@ declare-option str pi_status ""
 # Faces — use terminal attributes so they work with any colorscheme
 # ---------------------------------------------------------------------------
 
-face global PiYou      +b@keyword    # inherits keyword colors + bold
-face global PiAssistant +b@function  # inherits function colors + bold
-face global PiToolCmd  +b@meta       # inherits meta/preprocessor colors + bold
-face global PiToolInfo @comment      # inherits comment colors (muted)
-face global PiError    +b@Error      # inherits error colors + bold
+# Faces for full-line background coloring (reverse swaps fg↔bg so syntax colors become backgrounds)
+face global PiYouLine       +rb@keyword   # keyword color as background + bold
+face global PiAssistantLine +rb@function  # function color as background + bold
+face global PiToolLine      +rb@meta      # meta color as background + bold
+face global PiInfoLine      @comment      # muted comment face for auxiliary info
+face global PiErrorLine     +rb@Error     # error color as background + bold
 
 # ---------------------------------------------------------------------------
 # Highlighters for *pi* buffer
@@ -24,13 +25,64 @@ hook global BufCreate \*pi\* %{
     set-option buffer filetype markdown
 }
 
-# Add pi-specific highlighters on top of markdown highlighting
+# Dynamic full-line highlighting (shadow.kak technique)
+# Recalculates on every idle event — searches buffer for labels,
+# applies line-level background faces using add-highlighter line N face
+define-command -hidden pi-update-highlights %{
+    add-highlighter -override window/pi-lines group
+    try %{
+        evaluate-commands -draft %{
+            execute-keys <percent> s '^You: [^\n]*' <ret> <a-s>
+            evaluate-commands -itersel %{
+                add-highlighter window/pi-lines/ line %val{cursor_line} PiYouLine
+            }
+        }
+    }
+    try %{
+        evaluate-commands -draft %{
+            execute-keys <percent> s '^PI:$' <ret> <a-s>
+            evaluate-commands -itersel %{
+                add-highlighter window/pi-lines/ line %val{cursor_line} PiAssistantLine
+            }
+        }
+    }
+    try %{
+        evaluate-commands -draft %{
+            execute-keys <percent> s '^\$ [^\n]*' <ret> <a-s>
+            evaluate-commands -itersel %{
+                add-highlighter window/pi-lines/ line %val{cursor_line} PiToolLine
+            }
+        }
+    }
+    try %{
+        evaluate-commands -draft %{
+            execute-keys <percent> s '^\[[^\]]+\]$' <ret> <a-s>
+            evaluate-commands -itersel %{
+                add-highlighter window/pi-lines/ line %val{cursor_line} PiInfoLine
+            }
+        }
+    }
+    try %{
+        evaluate-commands -draft %{
+            execute-keys <percent> s '^\[error:[^\]]+\]$' <ret> <a-s>
+            evaluate-commands -itersel %{
+                add-highlighter window/pi-lines/ line %val{cursor_line} PiErrorLine
+            }
+        }
+    }
+}
+
+# Trigger highlight updates when viewing *pi* buffer
 hook global WinDisplay \*pi\* %{
-    add-highlighter -override window/pi-you     regex '^You: [^\n]*' 0:PiYou
-    add-highlighter -override window/pi-pi      regex '^PI:$' 0:PiAssistant
-    add-highlighter -override window/pi-tool    regex '^\$ [^\n]*' 0:PiToolCmd
-    add-highlighter -override window/pi-info    regex '^\[[^\]]+\]$' 0:PiToolInfo
-    add-highlighter -override window/pi-error   regex '^\[error:[^\]]+\]$' 0:PiError
+    pi-update-highlights
+    hook -group pi-highlights window NormalIdle .* pi-update-highlights
+    hook -group pi-highlights window InsertIdle .* pi-update-highlights
+}
+
+# Clean up when leaving *pi* buffer
+hook global WinDisplay (?!\*pi\*).* %{
+    remove-hooks window pi-highlights
+    try %{ remove-highlighter window/pi-lines }
 }
 
 # ---------------------------------------------------------------------------
