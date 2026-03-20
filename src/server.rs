@@ -363,9 +363,10 @@ impl Server {
                     self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &text);
                 }
                 debounce.reset();
+                cache.append("\n");
                 let sep = renderer.format_separator();
                 cache.append(&sep);
-                self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &sep);
+                self.buffer_dirty = true;
             }
             PiEvent::MessageUpdate {
                 assistant_message_event,
