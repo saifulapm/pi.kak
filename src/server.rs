@@ -97,6 +97,7 @@ pub struct Server {
     pub is_streaming: bool,
     pub running: bool,
     pub buffer_created: bool,
+    pub buffer_dirty: bool, // true when cache has changed since last flush
 }
 
 impl Server {
@@ -108,6 +109,7 @@ impl Server {
             is_streaming: false,
             running: true,
             buffer_created: false,
+            buffer_dirty: false,
         }
     }
 
@@ -284,13 +286,26 @@ impl Server {
                 if !pending_text.is_empty() {
                     let text = std::mem::take(&mut pending_text);
                     cache.append(&text);
-                    let _ = kak.append_to_buffer("*pi*", &text);
+                    self.buffer_dirty = true;
                 }
                 if !pending_bash.is_empty() {
                     let text = std::mem::take(&mut pending_bash);
-                    let _ = kak.append_to_buffer("*pi*", &text);
+                    cache.append(&text);
+                    self.buffer_dirty = true;
                 }
                 debounce.reset();
+            }
+
+            // Write full buffer content if dirty
+            if self.buffer_dirty {
+                if !self.buffer_created {
+                    let cmd = kak.build_edit_scratch(&self.client_name, "*pi*");
+                    let _ = kak.send(&cmd);
+                    self.buffer_created = true;
+                }
+                let content = cache.full_content();
+                let _ = kak.set_buffer_content("*pi*", &content);
+                self.buffer_dirty = false;
             }
 
             // Check if PI exited
@@ -335,7 +350,7 @@ impl Server {
                 let _ = kak.send(&cmd);
                 let header = renderer.format_pi_header();
                 cache.append(&header);
-                let _ = kak.append_to_buffer("*pi*", &header);
+                self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &header);
             }
             PiEvent::AgentEnd { .. } => {
                 self.is_streaming = false;
@@ -345,12 +360,12 @@ impl Server {
                 if !pending_text.is_empty() {
                     let text = std::mem::take(pending_text);
                     cache.append(&text);
-                    let _ = kak.append_to_buffer("*pi*", &text);
+                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &text);
                 }
                 debounce.reset();
                 let sep = renderer.format_separator();
                 cache.append(&sep);
-                let _ = kak.append_to_buffer("*pi*", &sep);
+                self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &sep);
             }
             PiEvent::MessageUpdate {
                 assistant_message_event,
@@ -373,7 +388,7 @@ impl Server {
                     if !pending_text.is_empty() {
                         let text = std::mem::take(pending_text);
                         cache.append(&text);
-                        let _ = kak.append_to_buffer("*pi*", &text);
+                        self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &text);
                         debounce.reset();
                     }
                     *in_bash_tool = true;
@@ -384,7 +399,7 @@ impl Server {
                         .unwrap_or("");
                     let header = renderer.format_bash_start(command_str);
                     cache.append(&header);
-                    let _ = kak.append_to_buffer("*pi*", &header);
+                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &header);
                 }
             }
             PiEvent::ToolExecutionUpdate {
@@ -412,7 +427,7 @@ impl Server {
                     if !pending_bash.is_empty() {
                         let text = std::mem::take(pending_bash);
                         cache.append(&text);
-                        let _ = kak.append_to_buffer("*pi*", &text);
+                        self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &text);
                     }
                     *in_bash_tool = false;
                     let exit_code = result
@@ -422,7 +437,7 @@ impl Server {
                         .unwrap_or(0) as i32;
                     let footer = renderer.format_bash_end(exit_code);
                     cache.append(&footer);
-                    let _ = kak.append_to_buffer("*pi*", &footer);
+                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &footer);
                     debounce.reset();
                 } else {
                     // File edit tool
@@ -433,7 +448,7 @@ impl Server {
                         .unwrap_or(&tool_name);
                     let line = renderer.format_file_edit(path);
                     cache.append(&line);
-                    let _ = kak.append_to_buffer("*pi*", &line);
+                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &line);
                     // Auto-reload buffer
                     let reload_cmd = kak.build_reload_buffer(path);
                     let _ = kak.send(&reload_cmd);
@@ -446,7 +461,7 @@ impl Server {
                     let msg = error.as_deref().unwrap_or("unknown error");
                     let line = renderer.format_error(msg);
                     cache.append(&line);
-                    let _ = kak.append_to_buffer("*pi*", &line);
+                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &line);
                 }
             }
             PiEvent::ExtensionUiRequest(req) => {
@@ -497,7 +512,7 @@ impl Server {
                 // Append user section to buffer
                 let user_section = renderer.format_user_section(&message);
                 cache.append(&user_section);
-                let _ = kak.append_to_buffer("*pi*", &user_section);
+                self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &user_section);
 
                 // Send to PI
                 let pi_cmd = if self.is_streaming {
@@ -595,22 +610,9 @@ impl Server {
                     let _ = pi.write_command(&json);
                 }
             }
-            KakMessage::ToggleThinking { client } => {
-                let showing = cache.toggle_thinking();
-                // Re-render buffer from full_content
-                let content = cache.full_content();
-                // Delete and recreate *pi* with full content
-                let del_cmd = format!(
-                    "try %{{ delete-buffer *pi* }}; {}",
-                    kak.build_edit_scratch(&client, "*pi*")
-                );
-                let _ = kak.send(&del_cmd);
-                if !content.is_empty() {
-                    let _ = kak.append_to_buffer("*pi*", &content);
-                }
-                let status = if showing { "[thinking visible]" } else { "" };
-                let cmd = kak.build_set_option("pi_thinking", status);
-                let _ = kak.send(&cmd);
+            KakMessage::ToggleThinking { .. } => {
+                let _showing = cache.toggle_thinking();
+                self.buffer_dirty = true;
             }
             KakMessage::Shutdown { .. } => {
                 self.running = false;

@@ -37,25 +37,16 @@ impl KakSession {
         Ok(())
     }
 
-    /// Append text to a buffer safely.
+    /// Replace the entire content of a buffer with new text.
     ///
-    /// Strategy: set register `p` to the text content, then paste it at end of buffer.
-    /// We send the two commands (`set-register` and `evaluate-commands -buffer`)
-    /// in a single `kak -p` invocation to guarantee ordering and atomicity.
-    ///
-    /// Key insight: `set-register` is a top-level command that takes a single-quoted
-    /// string argument. Single-quoted strings in Kakoune only need `'` escaped as `''`.
-    /// Braces, percent signs, angle brackets — all safe inside single quotes.
-    /// The `evaluate-commands -buffer ... -draft` block uses `"pP` (paste from register p)
-    /// which is a normal-mode operation, not literal text insertion.
-    pub fn append_to_buffer(&self, buffer: &str, text: &str) -> io::Result<()> {
+    /// Strategy: set register `p` to the text, select all in buffer, paste to replace.
+    /// Uses single-quoted `set-register` which is safe for any content (braces, angles, etc.)
+    /// The `%{}` block only contains fixed key sequences, never user content.
+    pub fn set_buffer_content(&self, buffer: &str, text: &str) -> io::Result<()> {
         let escaped_text = kak_escape(text);
         let escaped_buffer = buffer.replace('\'', "''");
-        // Two commands in one kak -p invocation:
-        // 1. Set register p to the text
-        // 2. In the target buffer, go to end, paste from register p
         let cmd = format!(
-            "set-register p {escaped_text}\nevaluate-commands -buffer '{escaped_buffer}' %{{execute-keys -draft gj\"pp}}"
+            "set-register p {escaped_text}\nevaluate-commands -buffer '{escaped_buffer}' %{{execute-keys -draft '%\"pR'}}"
         );
         self.send(&cmd)
     }
