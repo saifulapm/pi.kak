@@ -34,9 +34,32 @@ impl Renderer {
         }
     }
 
-    pub fn format_read(&self, path: &str, content: &str, lang: &str) -> String {
+    /// Collapse bash output: keep first max_lines, add "... (N more lines)"
+    pub fn collapse_output(&self, text: &str, max_lines: usize) -> String {
+        let lines: Vec<&str> = text.lines().collect();
+        let total = lines.len();
+        if total <= max_lines {
+            text.to_string()
+        } else {
+            let preview: String = lines[..max_lines].join("\n");
+            let remaining = total - max_lines;
+            format!("{preview}\n... ({remaining} more lines)\n")
+        }
+    }
+
+    pub fn format_read(&self, path: &str, content: &str, lang: &str, max_lines: usize) -> String {
         let short = shorten_path(path);
-        format!("*`read {short}`*\n```{lang}\n{content}\n```\n\n")
+        let lines: Vec<&str> = content.lines().collect();
+        let total = lines.len();
+        if total <= max_lines {
+            format!("*`read {short}`*\n```{lang}\n{content}\n```\n\n")
+        } else {
+            let preview: String = lines[..max_lines].join("\n");
+            let remaining = total - max_lines;
+            format!(
+                "*`read {short}`*\n```{lang}\n{preview}\n... ({remaining} more lines)\n```\n\n"
+            )
+        }
     }
 
     pub fn format_file_edit(&self, path: &str) -> String {

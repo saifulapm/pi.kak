@@ -270,15 +270,33 @@ hook global BufCreate \*pi\* %{
 define-command -hidden pi-navigate %{
   evaluate-commands %sh{
     line="$kak_selection"
-    # match: ── edit: <path> ── or ── new: <path> ──
-    path=$(printf '%s' "$line" | sed -n 's/^── \(edit\|new\): \(.*[^ ]\) \(─\)*$/\2/p')
-    if [ -z "$path" ]; then
-      # try stripping trailing dashes with spaces
-      path=$(printf '%s' "$line" | sed -n 's/^── \(edit\|new\): \(.*\) ─.*$/\2/p')
+
+    # Match: *`read path`* or *`read path:start-end`*
+    read_path=$(printf '%s' "$line" | sed -n 's/^\*`read \(.*\)`\*$/\1/p')
+    if [ -n "$read_path" ]; then
+      # Extract path and optional line range
+      file=$(printf '%s' "$read_path" | sed 's/:[0-9-]*$//')
+      start_line=$(printf '%s' "$read_path" | sed -n 's/.*:\([0-9]*\).*/\1/p')
+      # Expand ~ to HOME
+      case "$file" in
+        "~"*) file="$HOME${file#\~}" ;;
+      esac
+      if [ -f "$file" ]; then
+        escaped=$(printf '%s' "$file" | sed "s/'/''/g")
+        if [ -n "$start_line" ]; then
+          printf "edit '%s' %s\n" "$escaped" "$start_line"
+        else
+          printf "edit '%s'\n" "$escaped"
+        fi
+      fi
+      exit
     fi
-    if [ -n "$path" ]; then
-      escaped_path=$(printf '%s' "$path" | sed "s/'/''/g")
-      printf "edit '%s'\n" "$escaped_path"
+
+    # Match: *edited `path`* or *created `path`*
+    path=$(printf '%s' "$line" | sed -n 's/^\*\(edited\|created\) `\(.*\)`\*$/\2/p')
+    if [ -n "$path" ] && [ -f "$path" ]; then
+      escaped=$(printf '%s' "$path" | sed "s/'/''/g")
+      printf "edit '%s'\n" "$escaped"
     fi
   }
 }

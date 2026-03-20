@@ -430,10 +430,8 @@ impl Server {
                     let text = std::mem::take(&mut pending_text);
                     write_to_fifo(&mut self.fifo_writer, &text);
                 }
-                if !pending_bash.is_empty() {
-                    let text = std::mem::take(&mut pending_bash);
-                    write_to_fifo(&mut self.fifo_writer, &text);
-                }
+                // pending_bash is NOT flushed here — only on ToolExecutionEnd
+                // (so we can collapse the full output at the end)
                 debounce.reset();
             }
 
@@ -587,10 +585,11 @@ impl Server {
             } => {
                 let saved_args = pending_tool_args.remove(&tool_call_id);
                 if tool_name == "Bash" || tool_name == "bash" {
-                    // Flush pending bash
+                    // Flush pending bash — collapse if large
                     if !pending_bash.is_empty() {
                         let text = std::mem::take(pending_bash);
-                        write_to_fifo(&mut self.fifo_writer, &text);
+                        let collapsed = renderer.collapse_output(&text, 10);
+                        write_to_fifo(&mut self.fifo_writer, &collapsed);
                     }
                     *in_bash_tool = false;
                     let exit_code = if is_error { 1 } else { 0 };
@@ -630,7 +629,7 @@ impl Server {
                         .unwrap_or_default();
                     if !content.is_empty() {
                         let lang = lang_from_path(path);
-                        let section = renderer.format_read(&label, &content, lang);
+                        let section = renderer.format_read(&label, &content, lang, 10);
                         write_to_fifo(&mut self.fifo_writer, &section);
                     }
                 }
