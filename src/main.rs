@@ -1,3 +1,5 @@
+mod pi;
+
 use clap::{Parser, Subcommand};
 use std::process;
 
