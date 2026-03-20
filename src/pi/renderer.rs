@@ -6,15 +6,17 @@ impl Renderer {
     }
 
     pub fn format_user_section(&self, message: &str) -> String {
-        format!("## You\n{}\n", message)
+        // Blockquote the user message — each line prefixed with >
+        let quoted: Vec<String> = message.lines().map(|l| format!("> {l}")).collect();
+        format!("---\n**You:**\n{}\n\n", quoted.join("\n"))
     }
 
     pub fn format_pi_header(&self) -> String {
-        "## PI\n".to_string()
+        "**PI:**\n".to_string()
     }
 
     pub fn format_bash_start(&self, command: &str) -> String {
-        format!("### `$ {command}`\n```\n")
+        format!("> `$ {command}`\n```\n")
     }
 
     pub fn format_bash_end(&self, exit_code: i32) -> String {
@@ -26,15 +28,15 @@ impl Renderer {
     }
 
     pub fn format_file_edit(&self, path: &str) -> String {
-        format!("### edit: `{path}`\n")
+        format!("> *edited `{path}`*\n")
     }
 
     pub fn format_new_file(&self, path: &str) -> String {
-        format!("### new: `{path}`\n")
+        format!("> *created `{path}`*\n")
     }
 
     pub fn format_error(&self, message: &str) -> String {
-        format!("### error\n{message}\n")
+        format!("> **error:** {message}\n")
     }
 
     pub fn format_separator(&self) -> String {
@@ -118,15 +120,15 @@ mod tests {
     fn test_format_user_section() {
         let r = Renderer::new();
         let out = r.format_user_section("hello world");
-        assert!(out.starts_with("## You\n"));
-        assert!(out.contains("hello world"));
+        assert!(out.contains("**You:**"));
+        assert!(out.contains("> hello world"));
     }
 
     #[test]
     fn test_format_pi_header() {
         let r = Renderer::new();
         let out = r.format_pi_header();
-        assert_eq!(out, "## PI\n");
+        assert!(out.contains("**PI:**"));
     }
 
     #[test]
@@ -155,14 +157,14 @@ mod tests {
     fn test_format_file_edit() {
         let r = Renderer::new();
         let out = r.format_file_edit("src/main.rs");
-        assert!(out.contains("edit: `src/main.rs`"));
+        assert!(out.contains("edited `src/main.rs`"));
     }
 
     #[test]
     fn test_format_new_file() {
         let r = Renderer::new();
         let out = r.format_new_file("src/lib.rs");
-        assert!(out.contains("new: `src/lib.rs`"));
+        assert!(out.contains("created `src/lib.rs`"));
     }
 
     #[test]

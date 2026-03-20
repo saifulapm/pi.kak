@@ -12,6 +12,24 @@ use crate::pi::process::PiProcess;
 use crate::pi::protocol::{AssistantMessageEvent, PiCommand, PiEvent, UiMethod};
 use crate::pi::renderer::{ConversationCache, Renderer};
 
+/// Extract text from PI's content array format: [{"type":"text","text":"..."}]
+fn extract_text_content(value: &serde_json::Value) -> String {
+    if let Some(arr) = value.get("content").and_then(|c| c.as_array()) {
+        arr.iter()
+            .filter_map(|item| {
+                if item.get("type").and_then(|t| t.as_str()) == Some("text") {
+                    item.get("text").and_then(|t| t.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    } else {
+        String::new()
+    }
+}
+
 const UNIX_LISTENER: Token = Token(0);
 const PI_STDOUT: Token = Token(1);
 const CLIENT_BASE: usize = 2;
@@ -408,50 +426,47 @@ impl Server {
             } => {
                 if (tool_name == "Bash" || tool_name == "bash") && *in_bash_tool {
                     if let Some(pr) = partial_result {
-                        let content = pr
-                            .get("content")
-                            .and_then(|c| c.as_str())
-                            .unwrap_or_else(|| pr.as_str().unwrap_or(""));
-                        let truncated = renderer.truncate_output(content, 50_000);
-                        *pending_bash = truncated;
-                        debounce.trigger();
+                        // partialResult.content is an array: [{"type":"text","text":"..."}]
+                        let content = extract_text_content(&pr);
+                        if !content.is_empty() {
+                            let truncated = renderer.truncate_output(&content, 50_000);
+                            *pending_bash = truncated;
+                            debounce.trigger();
+                        }
                     }
                 }
             }
             PiEvent::ToolExecutionEnd {
-                tool_name, result, ..
+                tool_name, result, is_error, ..
             } => {
                 if tool_name == "Bash" || tool_name == "bash" {
                     // Flush pending bash
                     if !pending_bash.is_empty() {
                         let text = std::mem::take(pending_bash);
                         cache.append(&text);
-                        self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &text);
+                        self.buffer_dirty = true;
                     }
                     *in_bash_tool = false;
-                    let exit_code = result
-                        .as_ref()
-                        .and_then(|r| r.get("exitCode"))
-                        .and_then(|c| c.as_i64())
-                        .unwrap_or(0) as i32;
+                    let exit_code = if is_error { 1 } else { 0 };
                     let footer = renderer.format_bash_end(exit_code);
                     cache.append(&footer);
-                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &footer);
+                    self.buffer_dirty = true;
                     debounce.reset();
-                } else {
-                    // File edit tool
+                } else if tool_name == "edit" || tool_name == "write" {
+                    // Show file edit/write operations
                     let path = result
                         .as_ref()
-                        .and_then(|r| r.get("path"))
+                        .and_then(|r| r.get("path").or_else(|| r.get("filePath")))
                         .and_then(|p| p.as_str())
-                        .unwrap_or(&tool_name);
+                        .unwrap_or("unknown");
                     let line = renderer.format_file_edit(path);
                     cache.append(&line);
-                    self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &line);
+                    self.buffer_dirty = true;
                     // Auto-reload buffer
                     let reload_cmd = kak.build_reload_buffer(path);
                     let _ = kak.send(&reload_cmd);
                 }
+                // read, glob, grep tools — silent (PI gathering context)
             }
             PiEvent::Response {
                 success, error, ..
