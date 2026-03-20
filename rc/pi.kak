@@ -15,11 +15,10 @@ declare-option -hidden str pi_provider ""
 # ---------------------------------------------------------------------------
 
 # You/PI labels: reversed semantic faces = solid colored background
-# +F = fully final, overrides markdown bold/italic styling on these tokens
-face global PiYouLabel  +rbF@keyword   # keyword color as bg, bold, final
-face global PiPiLabel   +rbF@function  # function color as bg, bold, final
+face global PiYouLabel  +rb@keyword   # keyword color as bg, bold
+face global PiPiLabel   +rb@function  # function color as bg, bold
 # Tool labels: dim + italic, blends into background
-face global PiToolLabel +diF@comment   # comment color, dim italic, final
+face global PiToolLabel +di@comment   # comment color, dim italic
 # Thinking block: faded italic
 face global PiThinking  +di@comment    # dim italic comment color
 
