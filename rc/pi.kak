@@ -9,11 +9,11 @@ declare-option str pi_status ""
 # Faces — use terminal attributes so they work with any colorscheme
 # ---------------------------------------------------------------------------
 
-face global PiYou      default,default+b    # bold — the user's message label
-face global PiAssistant default,default+bi  # bold italic — PI's label
-face global PiToolCmd  default,default+d    # dim — tool command lines
-face global PiToolInfo default,default+di   # dim italic — tool results like [edited ...]
-face global PiError    default,default+rb   # reverse bold — errors
+face global PiYou      +b@keyword    # inherits keyword colors + bold
+face global PiAssistant +b@function  # inherits function colors + bold
+face global PiToolCmd  +b@meta       # inherits meta/preprocessor colors + bold
+face global PiToolInfo @comment      # inherits comment colors (muted)
+face global PiError    +b@Error      # inherits error colors + bold
 
 # ---------------------------------------------------------------------------
 # Highlighters for *pi* buffer
