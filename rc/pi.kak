@@ -7,6 +7,8 @@ declare-option -hidden str pi_status ""
 declare-option -hidden str pi_model ""
 declare-option -hidden str pi_thinking ""
 declare-option -hidden str pi_tokens ""
+declare-option -hidden str pi_context ""
+declare-option -hidden str pi_provider ""
 
 # ---------------------------------------------------------------------------
 # Faces for *pi* buffer labels
@@ -25,7 +27,7 @@ face global PiToolLabel +diF@comment   # comment color, dim italic, final
 
 hook global BufCreate \*pi\* %{
     set-option buffer filetype markdown
-    set-option buffer modelinefmt '{StatusLineMode}PI{StatusLine} %opt{pi_status} {StatusLineInfo}%opt{pi_model}{StatusLine} {StatusLineValue}%opt{pi_thinking}{StatusLine} %opt{pi_tokens} {{mode_info}}'
+    set-option buffer modelinefmt '{StatusLineMode}PI{StatusLine} %opt{pi_status} {StatusLineInfo}(%opt{pi_provider}) %opt{pi_model}{StatusLine} {StatusLineValue}%opt{pi_thinking}{StatusLine} %opt{pi_tokens} %opt{pi_context} {{mode_info}}'
 }
 
 # Inline highlights on top of markdown — applied per window

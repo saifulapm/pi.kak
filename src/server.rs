@@ -177,6 +177,8 @@ pub struct Server {
     pub running: bool,
     pub buffer_created: bool,
     pub buffer_dirty: bool, // true when cache has changed since last flush
+    pub context_window: u64, // model's context window size in tokens
+    pub auto_compaction: bool,
 }
 
 impl Server {
@@ -189,6 +191,8 @@ impl Server {
             running: true,
             buffer_created: false,
             buffer_dirty: false,
+            context_window: 0,
+            auto_compaction: false,
         }
     }
 
@@ -592,20 +596,45 @@ impl Server {
                                 {
                                     let _ = kak.send(&kak.build_set_option("pi_model", model_name));
                                 }
+                                // Provider
+                                if let Some(provider) = d.get("model")
+                                    .and_then(|m| m.get("provider"))
+                                    .and_then(|p| p.as_str())
+                                {
+                                    let _ = kak.send(&kak.build_set_option("pi_provider", provider));
+                                }
+                                // Context window size — store for percentage calc
+                                if let Some(ctx_window) = d.get("model")
+                                    .and_then(|m| m.get("contextWindow"))
+                                    .and_then(|c| c.as_u64())
+                                {
+                                    self.context_window = ctx_window;
+                                }
                                 // Thinking level
                                 if let Some(level) = d.get("thinkingLevel").and_then(|l| l.as_str()) {
                                     let val = format!("think:{level}");
                                     let _ = kak.send(&kak.build_set_option("pi_thinking", &val));
                                 }
+                                // Auto compaction
+                                let auto = d.get("autoCompactionEnabled")
+                                    .and_then(|a| a.as_bool())
+                                    .unwrap_or(false);
+                                self.auto_compaction = auto;
                             }
                         }
                         "set_model" | "cycle_model" => {
                             if let Some(d) = data.as_ref() {
-                                let name = d.get("name")
-                                    .or_else(|| d.get("model").and_then(|m| m.get("name")))
+                                let model = d.get("model").unwrap_or(d);
+                                let name = model.get("name")
                                     .and_then(|n| n.as_str())
                                     .unwrap_or("");
                                 let _ = kak.send(&kak.build_set_option("pi_model", name));
+                                if let Some(provider) = model.get("provider").and_then(|p| p.as_str()) {
+                                    let _ = kak.send(&kak.build_set_option("pi_provider", provider));
+                                }
+                                if let Some(ctx) = model.get("contextWindow").and_then(|c| c.as_u64()) {
+                                    self.context_window = ctx;
+                                }
                             }
                         }
                         "cycle_thinking_level" => {
@@ -619,12 +648,36 @@ impl Server {
                         "get_session_stats" => {
                             if let Some(d) = data.as_ref() {
                                 let cost = d.get("cost").and_then(|c| c.as_f64()).unwrap_or(0.0);
+                                let input = d.get("tokens")
+                                    .and_then(|t| t.get("input"))
+                                    .and_then(|t| t.as_u64())
+                                    .unwrap_or(0);
+                                let output = d.get("tokens")
+                                    .and_then(|t| t.get("output"))
+                                    .and_then(|t| t.as_u64())
+                                    .unwrap_or(0);
+                                let cache_read = d.get("tokens")
+                                    .and_then(|t| t.get("cacheRead"))
+                                    .and_then(|t| t.as_u64())
+                                    .unwrap_or(0);
+                                fn fmt_k(n: u64) -> String {
+                                    if n >= 1000 { format!("{}k", n / 1000) } else { n.to_string() }
+                                }
+                                let val = format!("↑{} ↓{} R{} ${cost:.3}",
+                                    fmt_k(input), fmt_k(output), fmt_k(cache_read));
+                                let _ = kak.send(&kak.build_set_option("pi_tokens", &val));
+
+                                // Context usage percentage
                                 let total = d.get("tokens")
                                     .and_then(|t| t.get("total"))
                                     .and_then(|t| t.as_u64())
                                     .unwrap_or(0);
-                                let val = format!("${cost:.4} {total}tok");
-                                let _ = kak.send(&kak.build_set_option("pi_tokens", &val));
+                                if self.context_window > 0 {
+                                    let pct = (total as f64 / self.context_window as f64) * 100.0;
+                                    let auto = if self.auto_compaction { " (auto)" } else { "" };
+                                    let ctx_val = format!("{pct:.1}%/{}k{auto}", self.context_window / 1000);
+                                    let _ = kak.send(&kak.build_set_option("pi_context", &ctx_val));
+                                }
                             }
                         }
                         _ => {}
