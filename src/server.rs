@@ -30,16 +30,17 @@ fn extract_text_content(value: &serde_json::Value) -> String {
     }
 }
 
-/// Try to detect a language from a bash command by scanning for file paths
-/// with known extensions (e.g. `cat src/main.rs` → "rust")
+/// Try to detect a language from a bash command that reads file content.
+/// Only triggers for cat/head/tail/bat — commands that dump file contents.
+/// Other commands (ls, wc, find, grep) return "bash" even if they reference files.
 fn lang_from_bash_cmd(cmd: &str) -> &'static str {
-    for word in cmd.split_whitespace() {
-        // Skip flags, operators, shell builtins
-        if word.starts_with('-') || word.starts_with('|') || word.starts_with('>')
-            || word.starts_with('&') || word.starts_with(';')
-            || matches!(word, "cat" | "head" | "tail" | "sed" | "awk" | "grep"
-                | "echo" | "&&" | "||" | "2>/dev/null" | "true" | "false" | "wc")
-        {
+    let first_cmd = cmd.split_whitespace().next().unwrap_or("");
+    // Only detect language for file-content-reading commands
+    if !matches!(first_cmd, "cat" | "head" | "tail" | "bat" | "less") {
+        return "bash";
+    }
+    for word in cmd.split_whitespace().skip(1) {
+        if word.starts_with('-') {
             continue;
         }
         let lang = lang_from_path(word);
@@ -585,10 +586,17 @@ impl Server {
             } => {
                 let saved_args = pending_tool_args.remove(&tool_call_id);
                 if tool_name == "Bash" || tool_name == "bash" {
-                    // Flush pending bash — collapse if large
-                    if !pending_bash.is_empty() {
-                        let text = std::mem::take(pending_bash);
-                        let collapsed = renderer.collapse_output(&text, 10);
+                    // Get output: prefer pending_bash (from streaming updates),
+                    // fall back to result.content (for short commands with no updates)
+                    let output = if !pending_bash.is_empty() {
+                        std::mem::take(pending_bash)
+                    } else if let Some(res) = result.as_ref() {
+                        extract_text_content(res)
+                    } else {
+                        String::new()
+                    };
+                    if !output.is_empty() {
+                        let collapsed = renderer.collapse_output(&output, 10);
                         write_to_fifo(&mut self.fifo_writer, &collapsed);
                     }
                     *in_bash_tool = false;
