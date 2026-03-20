@@ -29,6 +29,7 @@ face global PiThinking  +di@comment    # dim italic comment color
 hook global BufCreate \*pi\* %{
     set-option buffer filetype markdown
     set-option buffer modelinefmt '{StatusLineMode}PI{StatusLine} %opt{pi_status} {StatusLineInfo}(%opt{pi_provider}) %opt{pi_model}{StatusLine} {StatusLineValue}%opt{pi_thinking}{StatusLine} %opt{pi_tokens} %opt{pi_context} {{mode_info}}'
+    add-highlighter buffer/pi-wrap wrap -word -indent -width 80
 }
 
 # Inline highlights on top of markdown — applied per window
