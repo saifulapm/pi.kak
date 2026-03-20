@@ -307,6 +307,7 @@ impl Server {
         let mut pending_text = String::new();
         let mut pending_bash = String::new();
         let mut in_bash_tool = false;
+        let mut bash_cmd_str = String::new(); // saved command for deferred header writing
         let mut pending_tool_args: HashMap<String, serde_json::Value> = HashMap::new();
 
         // Debounce timer for buffer flushes
@@ -383,6 +384,7 @@ impl Server {
                                 &mut pending_text,
                                 &mut pending_bash,
                                 &mut in_bash_tool,
+                                &mut bash_cmd_str,
                                 &mut debounce,
                                 &mut pi,
                                 &mut pending_tool_args,
@@ -436,6 +438,12 @@ impl Server {
                 debounce.reset();
             }
 
+            // Check for signal-requested shutdown (SIGTERM/SIGINT/SIGHUP)
+            if crate::SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
+                eprintln!("shutdown signal received");
+                self.running = false;
+            }
+
             // Check if PI exited
             if let Ok(Some(_status)) = pi.try_wait() {
                 eprintln!("PI process exited");
@@ -461,6 +469,7 @@ impl Server {
         pending_text: &mut String,
         pending_bash: &mut String,
         in_bash_tool: &mut bool,
+        bash_cmd_str: &mut String,
         debounce: &mut DebounceTimer,
         pi: &mut PiProcess,
         pending_tool_args: &mut HashMap<String, serde_json::Value>,
@@ -546,18 +555,6 @@ impl Server {
                 if let Some(a) = &args {
                     pending_tool_args.insert(tool_call_id.clone(), a.clone());
                 }
-                // If a bash tool is still open, close it before starting a new tool
-                if *in_bash_tool {
-                    if !pending_bash.is_empty() {
-                        let text = std::mem::take(pending_bash);
-                        let collapsed = renderer.collapse_output(&text, 10);
-                        write_to_fifo(&mut self.fifo_writer, &collapsed);
-                    }
-                    let footer = renderer.format_bash_end(0);
-                    write_to_fifo(&mut self.fifo_writer, &footer);
-                    *in_bash_tool = false;
-                }
-
                 if tool_name == "Bash" || tool_name == "bash" {
                     // Flush pending text first
                     if !pending_text.is_empty() {
@@ -566,14 +563,13 @@ impl Server {
                         debounce.reset();
                     }
                     *in_bash_tool = true;
-                    let command_str = args
+                    // Save command string — header written at ToolExecutionEnd
+                    *bash_cmd_str = args
                         .as_ref()
                         .and_then(|a| a.get("command"))
                         .and_then(|c| c.as_str())
-                        .unwrap_or("");
-                    let lang = lang_from_bash_cmd(command_str);
-                    let header = renderer.format_bash_start(command_str, lang);
-                    write_to_fifo(&mut self.fifo_writer, &header);
+                        .unwrap_or("")
+                        .to_string();
                 }
             }
             PiEvent::ToolExecutionUpdate {
@@ -598,25 +594,26 @@ impl Server {
             } => {
                 let saved_args = pending_tool_args.remove(&tool_call_id);
                 if tool_name == "Bash" || tool_name == "bash" {
-                    if *in_bash_tool {
-                        // Bash fence is still open — write output + close it
-                        let output = if !pending_bash.is_empty() {
-                            std::mem::take(pending_bash)
-                        } else if let Some(res) = result.as_ref() {
-                            extract_text_content(res)
-                        } else {
-                            String::new()
-                        };
-                        if !output.is_empty() {
-                            let collapsed = renderer.collapse_output(&output, 10);
-                            write_to_fifo(&mut self.fifo_writer, &collapsed);
-                        }
-                        *in_bash_tool = false;
-                        let exit_code = if is_error { 1 } else { 0 };
-                        let footer = renderer.format_bash_end(exit_code);
-                        write_to_fifo(&mut self.fifo_writer, &footer);
+                    // Get output: streaming updates or result
+                    let output = if !pending_bash.is_empty() {
+                        std::mem::take(pending_bash)
+                    } else if let Some(res) = result.as_ref() {
+                        extract_text_content(res)
+                    } else {
+                        String::new()
+                    };
+                    // Write complete block: header + collapsed output + footer
+                    let lang = lang_from_bash_cmd(bash_cmd_str);
+                    let header = renderer.format_bash_start(bash_cmd_str, lang);
+                    write_to_fifo(&mut self.fifo_writer, &header);
+                    if !output.is_empty() {
+                        let collapsed = renderer.collapse_output(&output, 10);
+                        write_to_fifo(&mut self.fifo_writer, &collapsed);
                     }
-                    // else: fence was already closed by a new tool starting
+                    let exit_code = if is_error { 1 } else { 0 };
+                    let footer = renderer.format_bash_end(exit_code);
+                    write_to_fifo(&mut self.fifo_writer, &footer);
+                    *in_bash_tool = false;
                     pending_bash.clear();
                     debounce.reset();
                 } else if tool_name == "edit" || tool_name == "write" {

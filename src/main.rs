@@ -5,6 +5,13 @@ mod server;
 
 use clap::{Parser, Subcommand};
 use std::process;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn signal_handler(_sig: libc::c_int) {
+    SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+}
 
 #[derive(Parser)]
 #[command(name = "kak-pi", about = "PI agent integration for Kakoune")]
@@ -70,6 +77,9 @@ fn main() {
             }
             unsafe {
                 libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+                libc::signal(libc::SIGTERM, signal_handler as *const () as libc::sighandler_t);
+                libc::signal(libc::SIGINT, signal_handler as *const () as libc::sighandler_t);
+                libc::signal(libc::SIGHUP, signal_handler as *const () as libc::sighandler_t);
             }
             let mut srv = server::Server::new(session, client, cwd);
             if let Err(e) = srv.run() {
