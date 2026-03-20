@@ -9,12 +9,15 @@ declare-option str pi_status ""
 # Faces — use terminal attributes so they work with any colorscheme
 # ---------------------------------------------------------------------------
 
-# Faces for full-line background coloring (reverse swaps fg↔bg so syntax colors become backgrounds)
-face global PiYouLine       +rb@keyword   # keyword color as background + bold
-face global PiAssistantLine +rb@function  # function color as background + bold
-face global PiToolLine      +rb@meta      # meta color as background + bold
-face global PiInfoLine      @comment      # muted comment face for auxiliary info
-face global PiErrorLine     +rb@Error     # error color as background + bold
+# Faces for full-line background coloring
+# +r swaps fg↔bg so syntax colors become backgrounds
+# +g locks background (final) so markdown highlighting can't override it
+face global PiYouLine       +rbg@keyword   # keyword bg + bold + final bg
+face global PiAssistantLine +rbg@function  # function bg + bold + final bg
+face global PiToolLine      +rbg@meta      # meta bg + bold + final bg
+face global PiToolOutput    +dg@meta       # meta bg + dim + final bg (tool results)
+face global PiInfoLine      +g@comment     # comment face + final bg
+face global PiErrorLine     +rbg@Error     # error bg + bold + final bg
 
 # ---------------------------------------------------------------------------
 # Highlighters for *pi* buffer
@@ -30,6 +33,7 @@ hook global BufCreate \*pi\* %{
 # applies line-level background faces using add-highlighter line N face
 define-command -hidden pi-update-highlights %{
     add-highlighter -override window/pi-lines group
+    # You: lines
     try %{
         evaluate-commands -draft %{
             execute-keys <percent> s '^You: [^\n]*' <ret> <a-s>
@@ -38,6 +42,7 @@ define-command -hidden pi-update-highlights %{
             }
         }
     }
+    # PI: lines
     try %{
         evaluate-commands -draft %{
             execute-keys <percent> s '^PI:$' <ret> <a-s>
@@ -46,6 +51,7 @@ define-command -hidden pi-update-highlights %{
             }
         }
     }
+    # $ command lines
     try %{
         evaluate-commands -draft %{
             execute-keys <percent> s '^\$ [^\n]*' <ret> <a-s>
@@ -54,6 +60,21 @@ define-command -hidden pi-update-highlights %{
             }
         }
     }
+    # Tool output: lines between $ command and next blank line/label
+    # Select regions from $ line to next You:/PI:/[/blank, then highlight each inner line
+    try %{
+        evaluate-commands -draft %{
+            execute-keys <percent> s '^\$ [^\n]*\n((?!You: |PI:$|\[|$)[^\n]*\n)*' <ret> <a-s>
+            evaluate-commands -itersel %{
+                # Split selection into lines and highlight each
+                execute-keys <a-s>
+                evaluate-commands -itersel %{
+                    add-highlighter window/pi-lines/ line %val{cursor_line} PiToolOutput
+                }
+            }
+        }
+    }
+    # [info] lines: [edited ...], [created ...], [exit ...]
     try %{
         evaluate-commands -draft %{
             execute-keys <percent> s '^\[[^\]]+\]$' <ret> <a-s>
@@ -62,6 +83,7 @@ define-command -hidden pi-update-highlights %{
             }
         }
     }
+    # [error: ...] lines
     try %{
         evaluate-commands -draft %{
             execute-keys <percent> s '^\[error:[^\]]+\]$' <ret> <a-s>
