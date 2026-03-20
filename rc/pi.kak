@@ -11,13 +11,13 @@ declare-option str pi_status ""
 
 # Faces for full-line background coloring
 # +r swaps fg↔bg so syntax colors become backgrounds
-# +g locks background (final) so markdown highlighting can't override it
-face global PiYouLine       +rbg@keyword   # keyword bg + bold + final bg
-face global PiAssistantLine +rbg@function  # function bg + bold + final bg
-face global PiToolLine      +rbg@meta      # meta bg + bold + final bg
-face global PiToolOutput    +dg@meta       # meta bg + dim + final bg (tool results)
-face global PiInfoLine      +g@comment     # comment face + final bg
-face global PiErrorLine     +rbg@Error     # error bg + bold + final bg
+# +F fully final — overrides everything including show-whitespaces +f faces
+face global PiYouLine       +rbF@keyword   # keyword bg + bold + fully final
+face global PiAssistantLine +rbF@function  # function bg + bold + fully final
+face global PiToolLine      +rbF@meta      # meta bg + bold + fully final
+face global PiToolOutput    +dF@meta       # meta bg + dim + fully final (tool results)
+face global PiInfoLine      +F@comment     # comment face + fully final
+face global PiErrorLine     +rbF@Error     # error bg + bold + fully final
 
 # ---------------------------------------------------------------------------
 # Highlighters for *pi* buffer
