@@ -317,7 +317,7 @@ impl Server {
             // Write full buffer content if dirty
             if self.buffer_dirty {
                 if !self.buffer_created {
-                    let cmd = kak.build_edit_scratch_with_filetype(&self.client_name, "*pi*", "markdown");
+                    let cmd = kak.build_edit_scratch(&self.client_name, "*pi*");
                     let _ = kak.send(&cmd);
                     self.buffer_created = true;
                 }
@@ -518,7 +518,7 @@ impl Server {
 
                 // Ensure *pi* buffer exists
                 if !self.buffer_created {
-                    let edit_cmd = kak.build_edit_scratch_with_filetype(&client, "*pi*", "markdown");
+                    let edit_cmd = kak.build_edit_scratch(&client, "*pi*");
                     let _ = kak.send(&edit_cmd);
                     self.buffer_created = true;
                 }
@@ -571,7 +571,7 @@ impl Server {
                 // Delete and recreate *pi* buffer
                 let del_cmd = format!(
                     "try %{{ delete-buffer *pi* }}; {}",
-                    kak.build_edit_scratch_with_filetype(&client, "*pi*", "markdown")
+                    kak.build_edit_scratch(&client, "*pi*")
                 );
                 let _ = kak.send(&del_cmd);
                 self.client_name = client;

@@ -6,41 +6,39 @@ impl Renderer {
     }
 
     pub fn format_user_section(&self, message: &str) -> String {
-        // Blockquote the user message — each line prefixed with >
-        let quoted: Vec<String> = message.lines().map(|l| format!("> {l}")).collect();
-        format!("---\n**You:**\n{}\n\n", quoted.join("\n"))
+        format!("You: {message}\n\n")
     }
 
     pub fn format_pi_header(&self) -> String {
-        "**PI:**\n".to_string()
+        "PI:\n".to_string()
     }
 
     pub fn format_bash_start(&self, command: &str) -> String {
-        format!("> `$ {command}`\n```\n")
+        format!("$ {command}\n")
     }
 
     pub fn format_bash_end(&self, exit_code: i32) -> String {
         if exit_code == 0 {
-            "```\n".to_string()
+            "\n".to_string()
         } else {
-            format!("```\n*exit {}*\n", exit_code)
+            format!("[exit {exit_code}]\n\n")
         }
     }
 
     pub fn format_file_edit(&self, path: &str) -> String {
-        format!("> *edited `{path}`*\n")
+        format!("[edited {path}]\n")
     }
 
     pub fn format_new_file(&self, path: &str) -> String {
-        format!("> *created `{path}`*\n")
+        format!("[created {path}]\n")
     }
 
     pub fn format_error(&self, message: &str) -> String {
-        format!("> **error:** {message}\n")
+        format!("[error: {message}]\n")
     }
 
     pub fn format_separator(&self) -> String {
-        "---\n".to_string()
+        "\n".to_string()
     }
 
     pub fn truncate_output(&self, output: &str, max_bytes: usize) -> String {
@@ -120,51 +118,45 @@ mod tests {
     fn test_format_user_section() {
         let r = Renderer::new();
         let out = r.format_user_section("hello world");
-        assert!(out.contains("**You:**"));
-        assert!(out.contains("> hello world"));
+        assert!(out.starts_with("You: "));
+        assert!(out.contains("hello world"));
     }
 
     #[test]
     fn test_format_pi_header() {
         let r = Renderer::new();
-        let out = r.format_pi_header();
-        assert!(out.contains("**PI:**"));
+        assert_eq!(r.format_pi_header(), "PI:\n");
     }
 
     #[test]
     fn test_format_bash_start() {
         let r = Renderer::new();
         let out = r.format_bash_start("ls -la");
-        assert!(out.contains("$ ls -la"));
-        assert!(out.contains("```"));
+        assert_eq!(out, "$ ls -la\n");
     }
 
     #[test]
     fn test_format_bash_end_zero() {
         let r = Renderer::new();
-        let out = r.format_bash_end(0);
-        assert_eq!(out, "```\n");
+        assert_eq!(r.format_bash_end(0), "\n");
     }
 
     #[test]
     fn test_format_bash_end_nonzero() {
         let r = Renderer::new();
-        let out = r.format_bash_end(1);
-        assert!(out.contains("exit 1"));
+        assert!(r.format_bash_end(1).contains("exit 1"));
     }
 
     #[test]
     fn test_format_file_edit() {
         let r = Renderer::new();
-        let out = r.format_file_edit("src/main.rs");
-        assert!(out.contains("edited `src/main.rs`"));
+        assert!(r.format_file_edit("src/main.rs").contains("edited src/main.rs"));
     }
 
     #[test]
     fn test_format_new_file() {
         let r = Renderer::new();
-        let out = r.format_new_file("src/lib.rs");
-        assert!(out.contains("created `src/lib.rs`"));
+        assert!(r.format_new_file("src/lib.rs").contains("created src/lib.rs"));
     }
 
     #[test]
@@ -178,8 +170,7 @@ mod tests {
     #[test]
     fn test_format_separator() {
         let r = Renderer::new();
-        let out = r.format_separator();
-        assert_eq!(out, "---\n");
+        assert_eq!(r.format_separator(), "\n");
     }
 
     #[test]

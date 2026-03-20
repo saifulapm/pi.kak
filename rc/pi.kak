@@ -6,6 +6,33 @@ require-module menu
 declare-option str pi_status ""
 
 # ---------------------------------------------------------------------------
+# Faces — use terminal attributes so they work with any colorscheme
+# ---------------------------------------------------------------------------
+
+face global PiYou      default,default+b    # bold — the user's message label
+face global PiAssistant default,default+bi  # bold italic — PI's label
+face global PiToolCmd  default,default+d    # dim — tool command lines
+face global PiToolInfo default,default+di   # dim italic — tool results like [edited ...]
+face global PiError    default,default+rb   # reverse bold — errors
+
+# ---------------------------------------------------------------------------
+# Highlighters for *pi* buffer
+# ---------------------------------------------------------------------------
+
+hook global BufCreate \*pi\* %{
+    # You: label line
+    add-highlighter buffer/pi-you     regex '^You: [^\n]*' 0:PiYou
+    # PI: label line
+    add-highlighter buffer/pi-pi      regex '^PI:$' 0:PiAssistant
+    # $ command lines
+    add-highlighter buffer/pi-tool    regex '^\$ [^\n]*' 0:PiToolCmd
+    # [edited ...], [created ...], [exit ...]
+    add-highlighter buffer/pi-info    regex '^\[[^\]]+\]$' 0:PiToolInfo
+    # [error: ...]
+    add-highlighter buffer/pi-error   regex '^\[error:[^\]]+\]$' 0:PiError
+}
+
+# ---------------------------------------------------------------------------
 # Core
 # ---------------------------------------------------------------------------
 
