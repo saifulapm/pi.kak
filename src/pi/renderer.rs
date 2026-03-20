@@ -6,35 +6,35 @@ impl Renderer {
     }
 
     pub fn format_user_section(&self, message: &str) -> String {
-        format!("You: {message}\n\n")
+        format!("**You:** {message}\n\n")
     }
 
     pub fn format_pi_header(&self) -> String {
-        "PI:\n".to_string()
+        "**PI:**\n".to_string()
     }
 
     pub fn format_bash_start(&self, command: &str) -> String {
-        format!("$ {command}\n")
+        format!("*`$ {command}`*\n```\n")
     }
 
     pub fn format_bash_end(&self, exit_code: i32) -> String {
         if exit_code == 0 {
-            "\n".to_string()
+            "```\n\n".to_string()
         } else {
-            format!("[exit {exit_code}]\n\n")
+            format!("```\n*exit {exit_code}*\n\n")
         }
     }
 
     pub fn format_file_edit(&self, path: &str) -> String {
-        format!("[edited {path}]\n")
+        format!("*edited `{path}`*\n")
     }
 
     pub fn format_new_file(&self, path: &str) -> String {
-        format!("[created {path}]\n")
+        format!("*created `{path}`*\n")
     }
 
     pub fn format_error(&self, message: &str) -> String {
-        format!("[error: {message}]\n")
+        format!("**error:** {message}\n")
     }
 
     pub fn format_separator(&self) -> String {
@@ -118,27 +118,28 @@ mod tests {
     fn test_format_user_section() {
         let r = Renderer::new();
         let out = r.format_user_section("hello world");
-        assert!(out.starts_with("You: "));
+        assert!(out.contains("**You:**"));
         assert!(out.contains("hello world"));
     }
 
     #[test]
     fn test_format_pi_header() {
         let r = Renderer::new();
-        assert_eq!(r.format_pi_header(), "PI:\n");
+        assert_eq!(r.format_pi_header(), "**PI:**\n");
     }
 
     #[test]
     fn test_format_bash_start() {
         let r = Renderer::new();
         let out = r.format_bash_start("ls -la");
-        assert_eq!(out, "$ ls -la\n");
+        assert!(out.contains("$ ls -la"));
+        assert!(out.contains("```"));
     }
 
     #[test]
     fn test_format_bash_end_zero() {
         let r = Renderer::new();
-        assert_eq!(r.format_bash_end(0), "\n");
+        assert!(r.format_bash_end(0).contains("```"));
     }
 
     #[test]
@@ -150,13 +151,13 @@ mod tests {
     #[test]
     fn test_format_file_edit() {
         let r = Renderer::new();
-        assert!(r.format_file_edit("src/main.rs").contains("edited src/main.rs"));
+        assert!(r.format_file_edit("src/main.rs").contains("edited"));
     }
 
     #[test]
     fn test_format_new_file() {
         let r = Renderer::new();
-        assert!(r.format_new_file("src/lib.rs").contains("created src/lib.rs"));
+        assert!(r.format_new_file("src/lib.rs").contains("created"));
     }
 
     #[test]

@@ -9,102 +9,12 @@ declare-option str pi_status ""
 # Faces — use terminal attributes so they work with any colorscheme
 # ---------------------------------------------------------------------------
 
-# Faces for full-line background coloring
-# +r swaps fg↔bg so syntax colors become backgrounds
-# +F fully final — overrides everything including show-whitespaces +f faces
-face global PiYouLine       +rbF@keyword   # keyword bg + bold + fully final
-face global PiAssistantLine +rbF@function  # function bg + bold + fully final
-face global PiToolLine      +rbF@meta      # meta bg + bold + fully final
-face global PiToolOutput    +dF@meta       # meta bg + dim + fully final (tool results)
-face global PiInfoLine      +F@comment     # comment face + fully final
-face global PiErrorLine     +rbF@Error     # error bg + bold + fully final
-
 # ---------------------------------------------------------------------------
-# Highlighters for *pi* buffer
+# Highlighters for *pi* buffer — markdown filetype only
 # ---------------------------------------------------------------------------
 
-# Set filetype to markdown for PI's response content (headers, bold, code, tables)
 hook global BufCreate \*pi\* %{
     set-option buffer filetype markdown
-}
-
-# Dynamic full-line highlighting (shadow.kak technique)
-# Recalculates on every idle event — searches buffer for labels,
-# applies line-level background faces using add-highlighter line N face
-define-command -hidden pi-update-highlights %{
-    add-highlighter -override window/pi-lines group
-    # You: lines
-    try %{
-        evaluate-commands -draft %{
-            execute-keys <percent> s '^You: [^\n]*' <ret> <a-s>
-            evaluate-commands -itersel %{
-                add-highlighter window/pi-lines/ line %val{cursor_line} PiYouLine
-            }
-        }
-    }
-    # PI: lines
-    try %{
-        evaluate-commands -draft %{
-            execute-keys <percent> s '^PI:$' <ret> <a-s>
-            evaluate-commands -itersel %{
-                add-highlighter window/pi-lines/ line %val{cursor_line} PiAssistantLine
-            }
-        }
-    }
-    # $ command lines
-    try %{
-        evaluate-commands -draft %{
-            execute-keys <percent> s '^\$ [^\n]*' <ret> <a-s>
-            evaluate-commands -itersel %{
-                add-highlighter window/pi-lines/ line %val{cursor_line} PiToolLine
-            }
-        }
-    }
-    # Tool output: lines between $ command and next blank line/label
-    # Select regions from $ line to next You:/PI:/[/blank, then highlight each inner line
-    try %{
-        evaluate-commands -draft %{
-            execute-keys <percent> s '^\$ [^\n]*\n((?!You: |PI:$|\[|$)[^\n]*\n)*' <ret> <a-s>
-            evaluate-commands -itersel %{
-                # Split selection into lines and highlight each
-                execute-keys <a-s>
-                evaluate-commands -itersel %{
-                    add-highlighter window/pi-lines/ line %val{cursor_line} PiToolOutput
-                }
-            }
-        }
-    }
-    # [info] lines: [edited ...], [created ...], [exit ...]
-    try %{
-        evaluate-commands -draft %{
-            execute-keys <percent> s '^\[[^\]]+\]$' <ret> <a-s>
-            evaluate-commands -itersel %{
-                add-highlighter window/pi-lines/ line %val{cursor_line} PiInfoLine
-            }
-        }
-    }
-    # [error: ...] lines
-    try %{
-        evaluate-commands -draft %{
-            execute-keys <percent> s '^\[error:[^\]]+\]$' <ret> <a-s>
-            evaluate-commands -itersel %{
-                add-highlighter window/pi-lines/ line %val{cursor_line} PiErrorLine
-            }
-        }
-    }
-}
-
-# Trigger highlight updates when viewing *pi* buffer
-hook global WinDisplay \*pi\* %{
-    pi-update-highlights
-    hook -group pi-highlights window NormalIdle .* pi-update-highlights
-    hook -group pi-highlights window InsertIdle .* pi-update-highlights
-}
-
-# Clean up when leaving *pi* buffer
-hook global WinDisplay (?!\*pi\*).* %{
-    remove-hooks window pi-highlights
-    try %{ remove-highlighter window/pi-lines }
 }
 
 # ---------------------------------------------------------------------------
