@@ -6,15 +6,51 @@ require-module menu
 declare-option str pi_status ""
 
 # ---------------------------------------------------------------------------
-# Faces — use terminal attributes so they work with any colorscheme
+# Faces for *pi* buffer labels
 # ---------------------------------------------------------------------------
 
+# You/PI labels: reversed semantic faces = solid colored background
+# +F = fully final, overrides markdown bold/italic styling on these tokens
+face global PiYouLabel  +rbF@keyword   # keyword color as bg, bold, final
+face global PiPiLabel   +rbF@function  # function color as bg, bold, final
+# Tool labels: dim + italic, blends into background
+face global PiToolLabel +diF@comment   # comment color, dim italic, final
+
 # ---------------------------------------------------------------------------
-# Highlighters for *pi* buffer — markdown filetype only
+# Highlighters for *pi* buffer
 # ---------------------------------------------------------------------------
 
 hook global BufCreate \*pi\* %{
     set-option buffer filetype markdown
+}
+
+# Inline highlights on top of markdown — applied per window
+hook global WinDisplay \*pi\* %{
+    # **You:** label
+    add-highlighter -override window/pi-you-label   regex '^\*\*You:\*\*' 0:PiYouLabel
+    # **PI:** label
+    add-highlighter -override window/pi-pi-label    regex '^\*\*PI:\*\*' 0:PiPiLabel
+    # *`$ command`* bash tool labels
+    add-highlighter -override window/pi-bash-label  regex '^\*`\$ [^`]*`\*' 0:PiToolLabel
+    # *`read path`* read tool labels
+    add-highlighter -override window/pi-read-label  regex '^\*`read [^`]*`\*' 0:PiToolLabel
+    # *edited `path`* file edit labels
+    add-highlighter -override window/pi-edit-label  regex '^\*edited `[^`]*`\*' 0:PiToolLabel
+    # *created `path`* file create labels
+    add-highlighter -override window/pi-new-label   regex '^\*created `[^`]*`\*' 0:PiToolLabel
+    # **error:** label
+    add-highlighter -override window/pi-error-label regex '^\*\*error:\*\*' 0:PiPiLabel
+}
+
+# Clean up when leaving *pi* buffer
+hook global WinDisplay (?!\*pi\*).* %{
+    try %{ remove-highlighter window/pi-you-label }
+    try %{ remove-highlighter window/pi-pi-label }
+    try %{ remove-highlighter window/pi-bash-label }
+    try %{ remove-highlighter window/pi-read-label }
+    try %{ remove-highlighter window/pi-edit-label }
+    try %{ remove-highlighter window/pi-new-label }
+    try %{ remove-highlighter window/pi-error-label }
 }
 
 # ---------------------------------------------------------------------------
