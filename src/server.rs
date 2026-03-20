@@ -510,10 +510,32 @@ impl Server {
                     pending_text.push_str(&delta);
                     debounce.trigger();
                 }
+                AssistantMessageEvent::ThinkingStart => {
+                    if self.show_thinking {
+                        // Flush any pending text first
+                        if !pending_text.is_empty() {
+                            let text = std::mem::take(pending_text);
+                            write_to_fifo(&mut self.fifo_writer, &text);
+                            debounce.reset();
+                        }
+                        write_to_fifo(&mut self.fifo_writer, "<thinking>\n");
+                    }
+                }
                 AssistantMessageEvent::ThinkingDelta { delta } => {
                     if self.show_thinking {
                         pending_text.push_str(&delta);
                         debounce.trigger();
+                    }
+                }
+                AssistantMessageEvent::ThinkingEnd => {
+                    if self.show_thinking {
+                        // Flush thinking text
+                        if !pending_text.is_empty() {
+                            let text = std::mem::take(pending_text);
+                            write_to_fifo(&mut self.fifo_writer, &text);
+                            debounce.reset();
+                        }
+                        write_to_fifo(&mut self.fifo_writer, "\n</thinking>\n");
                     }
                 }
                 _ => {}

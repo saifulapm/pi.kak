@@ -20,6 +20,8 @@ face global PiYouLabel  +rbF@keyword   # keyword color as bg, bold, final
 face global PiPiLabel   +rbF@function  # function color as bg, bold, final
 # Tool labels: dim + italic, blends into background
 face global PiToolLabel +diF@comment   # comment color, dim italic, final
+# Thinking block: faded italic
+face global PiThinking  +di@comment    # dim italic comment color
 
 # ---------------------------------------------------------------------------
 # Highlighters for *pi* buffer
@@ -46,6 +48,9 @@ hook global WinDisplay \*pi\* %{
     add-highlighter -override window/pi-new-label   regex '^\*created `[^`]*`\*' 0:PiToolLabel
     # **error:** label
     add-highlighter -override window/pi-error-label regex '^\*\*error:\*\*' 0:PiPiLabel
+    # Thinking blocks: <thinking>...</thinking> region with faded fill
+    add-highlighter -override window/pi-thinking regions
+    add-highlighter -override window/pi-thinking/content region '<thinking>' '</thinking>' fill PiThinking
 }
 
 # Clean up when leaving *pi* buffer
@@ -57,6 +62,7 @@ hook global WinDisplay (?!\*pi\*).* %{
     try %{ remove-highlighter window/pi-edit-label }
     try %{ remove-highlighter window/pi-new-label }
     try %{ remove-highlighter window/pi-error-label }
+    try %{ remove-highlighter window/pi-thinking }
 }
 
 # ---------------------------------------------------------------------------
