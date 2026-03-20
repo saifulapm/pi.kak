@@ -14,7 +14,7 @@ impl Renderer {
     }
 
     pub fn format_bash_start(&self, command: &str) -> String {
-        format!("*`$ {command}`*\n```\n")
+        format!("*`$ {command}`*\n```bash\n")
     }
 
     pub fn format_bash_end(&self, exit_code: i32) -> String {

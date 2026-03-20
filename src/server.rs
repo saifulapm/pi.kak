@@ -381,7 +381,7 @@ impl Server {
                     self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &text);
                 }
                 debounce.reset();
-                cache.append("\n");
+                cache.append("\n\n");
                 self.buffer_dirty = true;
             }
             PiEvent::MessageUpdate {
