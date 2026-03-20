@@ -30,6 +30,26 @@ fn extract_text_content(value: &serde_json::Value) -> String {
     }
 }
 
+/// Try to detect a language from a bash command by scanning for file paths
+/// with known extensions (e.g. `cat src/main.rs` → "rust")
+fn lang_from_bash_cmd(cmd: &str) -> &'static str {
+    for word in cmd.split_whitespace() {
+        // Skip flags, operators, shell builtins
+        if word.starts_with('-') || word.starts_with('|') || word.starts_with('>')
+            || word.starts_with('&') || word.starts_with(';')
+            || matches!(word, "cat" | "head" | "tail" | "sed" | "awk" | "grep"
+                | "echo" | "&&" | "||" | "2>/dev/null" | "true" | "false" | "wc")
+        {
+            continue;
+        }
+        let lang = lang_from_path(word);
+        if !lang.is_empty() {
+            return lang;
+        }
+    }
+    "bash"
+}
+
 /// Detect markdown code fence language from file extension
 fn lang_from_path(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {
@@ -455,7 +475,8 @@ impl Server {
                         .and_then(|a| a.get("command"))
                         .and_then(|c| c.as_str())
                         .unwrap_or("");
-                    let header = renderer.format_bash_start(command_str);
+                    let lang = lang_from_bash_cmd(command_str);
+                    let header = renderer.format_bash_start(command_str, lang);
                     cache.append(&header);
                     self.buffer_dirty = true; // was: kak.append_to_buffer("*pi*", &header);
                 }

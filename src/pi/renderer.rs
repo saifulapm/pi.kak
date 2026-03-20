@@ -13,8 +13,8 @@ impl Renderer {
         "**PI:**\n".to_string()
     }
 
-    pub fn format_bash_start(&self, command: &str) -> String {
-        format!("*`$ {command}`*\n```bash\n")
+    pub fn format_bash_start(&self, command: &str, lang: &str) -> String {
+        format!("*`$ {command}`*\n```{lang}\n")
     }
 
     pub fn format_bash_end(&self, exit_code: i32) -> String {
@@ -135,9 +135,9 @@ mod tests {
     #[test]
     fn test_format_bash_start() {
         let r = Renderer::new();
-        let out = r.format_bash_start("ls -la");
+        let out = r.format_bash_start("ls -la", "bash");
         assert!(out.contains("$ ls -la"));
-        assert!(out.contains("```"));
+        assert!(out.contains("```bash"));
     }
 
     #[test]
