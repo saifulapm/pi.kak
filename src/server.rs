@@ -466,6 +466,7 @@ impl Server {
             } => {
                 // Save args for use in ToolExecutionEnd
                 if let Some(a) = &args {
+                    eprintln!("tool_start: {tool_name} args={a}");
                     pending_tool_args.insert(tool_call_id.clone(), a.clone());
                 }
                 if tool_name == "Bash" || tool_name == "bash" {
@@ -536,18 +537,27 @@ impl Server {
                     let reload_cmd = kak.build_reload_buffer(path);
                     let _ = kak.send(&reload_cmd);
                 } else if tool_name == "read" || tool_name == "Read" {
-                    // Get file path from saved args (ToolExecutionStart)
-                    let path = saved_args.as_ref()
+                    // Get file path and line range from saved args (ToolExecutionStart)
+                    let args = saved_args.as_ref();
+                    let path = args
                         .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
                         .and_then(|p| p.as_str())
                         .unwrap_or("file");
+                    let offset = args.and_then(|a| a.get("offset")).and_then(|v| v.as_u64());
+                    let limit = args.and_then(|a| a.get("limit")).and_then(|v| v.as_u64());
+                    // Build label with line range if present
+                    let label = match (offset, limit) {
+                        (Some(off), Some(lim)) => format!("{path}:{}-{}", off + 1, off + lim),
+                        (Some(off), None) => format!("{path}:{}", off + 1),
+                        _ => path.to_string(),
+                    };
                     // Get content from result
                     let content = result.as_ref()
                         .map(|r| extract_text_content(r))
                         .unwrap_or_default();
                     if !content.is_empty() {
                         let lang = lang_from_path(path);
-                        let section = renderer.format_read(path, &content, lang);
+                        let section = renderer.format_read(&label, &content, lang);
                         cache.append(&section);
                         self.buffer_dirty = true;
                     }
