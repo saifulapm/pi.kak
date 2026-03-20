@@ -25,6 +25,10 @@ impl Renderer {
         }
     }
 
+    pub fn format_read(&self, path: &str, content: &str, lang: &str) -> String {
+        format!("*`read {path}`*\n```{lang}\n{content}\n```\n\n")
+    }
+
     pub fn format_file_edit(&self, path: &str) -> String {
         format!("*edited `{path}`*\n")
     }

@@ -30,6 +30,47 @@ fn extract_text_content(value: &serde_json::Value) -> String {
     }
 }
 
+/// Detect markdown code fence language from file extension
+fn lang_from_path(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "rs" => "rust",
+        "js" | "mjs" | "cjs" => "javascript",
+        "ts" | "mts" | "cts" => "typescript",
+        "jsx" => "jsx",
+        "tsx" => "tsx",
+        "py" => "python",
+        "rb" => "ruby",
+        "go" => "go",
+        "java" => "java",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" => "cpp",
+        "cs" => "csharp",
+        "sh" | "bash" | "zsh" => "bash",
+        "lua" => "lua",
+        "toml" => "toml",
+        "yaml" | "yml" => "yaml",
+        "json" => "json",
+        "md" | "markdown" => "markdown",
+        "html" | "htm" => "html",
+        "css" => "css",
+        "scss" | "sass" => "scss",
+        "sql" => "sql",
+        "swift" => "swift",
+        "kt" | "kts" => "kotlin",
+        "zig" => "zig",
+        "nim" => "nim",
+        "ex" | "exs" => "elixir",
+        "hs" => "haskell",
+        "ml" | "mli" => "ocaml",
+        "kak" => "kak",
+        "vim" => "vim",
+        "el" => "lisp",
+        "xml" => "xml",
+        "dockerfile" | "Dockerfile" => "dockerfile",
+        _ => "",
+    }
+}
+
 const UNIX_LISTENER: Token = Token(0);
 const PI_STDOUT: Token = Token(1);
 const CLIENT_BASE: usize = 2;
@@ -465,8 +506,23 @@ impl Server {
                     // Auto-reload buffer
                     let reload_cmd = kak.build_reload_buffer(path);
                     let _ = kak.send(&reload_cmd);
+                } else if tool_name == "read" {
+                    // Show read tool output with language-specific code fence
+                    if let Some(res) = result.as_ref() {
+                        let path = res.get("filePath")
+                            .or_else(|| res.get("path"))
+                            .and_then(|p| p.as_str())
+                            .unwrap_or("file");
+                        let content = extract_text_content(res);
+                        if !content.is_empty() {
+                            let lang = lang_from_path(path);
+                            let section = renderer.format_read(path, &content, lang);
+                            cache.append(&section);
+                            self.buffer_dirty = true;
+                        }
+                    }
                 }
-                // read, glob, grep tools — silent (PI gathering context)
+                // glob, grep tools — silent (PI gathering context)
             }
             PiEvent::Response {
                 success, error, ..
