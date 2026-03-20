@@ -1,5 +1,3 @@
-const BOX_WIDTH: usize = 50;
-
 pub struct Renderer {}
 
 impl Renderer {
@@ -7,58 +5,38 @@ impl Renderer {
         Renderer {}
     }
 
-    /// Draw a labeled top line: ╭── label ──────────╮
-    fn top_line(&self, label: &str) -> String {
-        let inner = BOX_WIDTH - 2; // minus ╭ and ╮
-        let label_part = format!("── {} ", label);
-        let pad = inner.saturating_sub(label_part.len());
-        format!("╭{}{}╮", label_part, "─".repeat(pad))
-    }
-
-    /// Draw a bottom line: ╰────────────────────╯
-    fn bottom_line(&self) -> String {
-        let inner = BOX_WIDTH - 2;
-        format!("╰{}╯", "─".repeat(inner))
-    }
-
     pub fn format_user_section(&self, message: &str) -> String {
-        let top = self.top_line("You");
-        let indented: Vec<String> = message.lines().map(|l| format!("│ {l}")).collect();
-        let bottom = self.bottom_line();
-        format!("{top}\n{}\n{bottom}\n\n", indented.join("\n"))
+        // Blockquote the user message — each line prefixed with >
+        let quoted: Vec<String> = message.lines().map(|l| format!("> {l}")).collect();
+        format!("---\n**You:**\n{}\n\n", quoted.join("\n"))
     }
 
     pub fn format_pi_header(&self) -> String {
-        // No box for PI — just a clean label, then content flows as markdown
-        format!("{}\n", self.top_line("PI"))
+        "**PI:**\n".to_string()
     }
 
     pub fn format_bash_start(&self, command: &str) -> String {
-        let top = self.top_line(&format!("$ {command}"));
-        format!("{top}\n```\n")
+        format!("> `$ {command}`\n```\n")
     }
 
     pub fn format_bash_end(&self, exit_code: i32) -> String {
-        let bottom = self.bottom_line();
         if exit_code == 0 {
-            format!("```\n{bottom}\n")
+            "```\n".to_string()
         } else {
-            format!("```\n*exit {exit_code}*\n{bottom}\n")
+            format!("```\n*exit {}*\n", exit_code)
         }
     }
 
     pub fn format_file_edit(&self, path: &str) -> String {
-        format!("│ *edited `{path}`*\n")
+        format!("> *edited `{path}`*\n")
     }
 
     pub fn format_new_file(&self, path: &str) -> String {
-        format!("│ *created `{path}`*\n")
+        format!("> *created `{path}`*\n")
     }
 
     pub fn format_error(&self, message: &str) -> String {
-        let top = self.top_line("error");
-        let bottom = self.bottom_line();
-        format!("{top}\n│ {message}\n{bottom}\n")
+        format!("> **error:** {message}\n")
     }
 
     pub fn format_separator(&self) -> String {
@@ -142,23 +120,22 @@ mod tests {
     fn test_format_user_section() {
         let r = Renderer::new();
         let out = r.format_user_section("hello world");
-        assert!(out.contains("╭── You"));
-        assert!(out.contains("│ hello world"));
-        assert!(out.contains("╰"));
+        assert!(out.contains("**You:**"));
+        assert!(out.contains("> hello world"));
     }
 
     #[test]
     fn test_format_pi_header() {
         let r = Renderer::new();
         let out = r.format_pi_header();
-        assert!(out.contains("╭── PI"));
+        assert!(out.contains("**PI:**"));
     }
 
     #[test]
     fn test_format_bash_start() {
         let r = Renderer::new();
         let out = r.format_bash_start("ls -la");
-        assert!(out.contains("╭── $ ls -la"));
+        assert!(out.contains("$ ls -la"));
         assert!(out.contains("```"));
     }
 
@@ -166,8 +143,7 @@ mod tests {
     fn test_format_bash_end_zero() {
         let r = Renderer::new();
         let out = r.format_bash_end(0);
-        assert!(out.contains("```"));
-        assert!(out.contains("╰"));
+        assert_eq!(out, "```\n");
     }
 
     #[test]
@@ -195,7 +171,7 @@ mod tests {
     fn test_format_error() {
         let r = Renderer::new();
         let out = r.format_error("something broke");
-        assert!(out.contains("╭── error"));
+        assert!(out.contains("error"));
         assert!(out.contains("something broke"));
     }
 
