@@ -243,7 +243,7 @@ impl Server {
         std::thread::sleep(std::time::Duration::from_millis(100));
 
         // Delete the old buffer
-        let del_cmd = "try %{ delete-buffer *pi* }";
+        let del_cmd = "evaluate-commands -no-hooks %{ try %{ delete-buffer *pi* } }";
         let _ = kak.send(del_cmd);
 
         // Small delay for buffer deletion

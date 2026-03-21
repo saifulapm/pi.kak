@@ -43,7 +43,7 @@ impl KakSession {
         let escaped_fifo = kak_escape(fifo_path);
         let escaped_buffer = kak_escape(buffer);
         format!(
-            "evaluate-commands -client {escaped_client} %{{ edit -fifo {escaped_fifo} -scroll {escaped_buffer}; set-option buffer filetype markdown }}"
+            "evaluate-commands -no-hooks -client {escaped_client} %{{ edit -fifo {escaped_fifo} -scroll {escaped_buffer}; set-option buffer filetype markdown }}"
         )
     }
 
@@ -53,14 +53,14 @@ impl KakSession {
         let escaped_title = kak_escape(title);
         let escaped_message = kak_escape(message);
         format!(
-            "evaluate-commands -client {escaped_client} %{{ info -title {escaped_title} {escaped_message} }}"
+            "evaluate-commands -no-hooks -client {escaped_client} %{{ info -title {escaped_title} {escaped_message} }}"
         )
     }
 
     /// Build a set-option global command.
     pub fn build_set_option(&self, name: &str, value: &str) -> String {
         let escaped_value = kak_escape(value);
-        format!("set-option global {name} {escaped_value}")
+        format!("evaluate-commands -no-hooks %{{ set-option global {name} {escaped_value} }}")
     }
 
     /// Build an edit -scratch command for a specific client.
@@ -69,7 +69,7 @@ impl KakSession {
         let escaped_client = kak_escape(client);
         let escaped_buffer = kak_escape(buffer);
         format!(
-            "evaluate-commands -client {escaped_client} %{{ edit -scratch {escaped_buffer} }}"
+            "evaluate-commands -no-hooks -client {escaped_client} %{{ edit -scratch {escaped_buffer} }}"
         )
     }
 
@@ -78,7 +78,7 @@ impl KakSession {
         let escaped_client = kak_escape(client);
         let escaped_buffer = kak_escape(buffer);
         format!(
-            "evaluate-commands -client {escaped_client} %{{ edit -scratch {escaped_buffer}; set-option buffer filetype {filetype} }}"
+            "evaluate-commands -no-hooks -client {escaped_client} %{{ edit -scratch {escaped_buffer}; set-option buffer filetype {filetype} }}"
         )
     }
 
@@ -87,7 +87,7 @@ impl KakSession {
         let escaped_client = kak_escape(client);
         let escaped_path = kak_escape(path);
         format!(
-            "evaluate-commands -client {escaped_client} %{{ edit {escaped_path} }}"
+            "evaluate-commands -no-hooks -client {escaped_client} %{{ edit {escaped_path} }}"
         )
     }
 
@@ -95,7 +95,7 @@ impl KakSession {
     pub fn build_reload_buffer(&self, path: &str) -> String {
         let escaped_path = kak_escape(path);
         format!(
-            "evaluate-commands -buffer {escaped_path} %{{ edit! %val{{buffile}} }}"
+            "evaluate-commands -no-hooks -buffer {escaped_path} %{{ edit! %val{{buffile}} }}"
         )
     }
 
@@ -113,7 +113,7 @@ impl KakSession {
             .collect();
         let menu_items = items.join(" ");
         format!(
-            "evaluate-commands -client {escaped_client} %{{ menu {menu_items} }}"
+            "evaluate-commands -no-hooks -client {escaped_client} %{{ menu {menu_items} }}"
         )
     }
 
@@ -123,7 +123,7 @@ impl KakSession {
         let escaped_prompt = kak_escape(prompt_text);
         let escaped_on_accept = kak_escape(on_accept);
         format!(
-            "evaluate-commands -client {escaped_client} %{{ prompt {escaped_prompt} {escaped_on_accept} }}"
+            "evaluate-commands -no-hooks -client {escaped_client} %{{ prompt {escaped_prompt} {escaped_on_accept} }}"
         )
     }
 }
