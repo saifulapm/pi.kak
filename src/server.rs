@@ -1222,6 +1222,46 @@ impl Server {
                 let cmd = kak.build_set_option("pi_status", text);
                 let _ = kak.send(&cmd);
             }
+            UiMethod::Editor { title, prefill } => {
+                // Open scratch buffer for multi-line editing
+                let escaped_client = crate::kakoune::session::kak_escape(client);
+                let escaped_title = crate::kakoune::session::kak_escape(&title);
+                if let Some(text) = &prefill {
+                    let escaped_text = crate::kakoune::session::kak_escape(text);
+                    let cmd = format!(
+                        "evaluate-commands -client {escaped_client} %{{ edit -scratch *pi-editor*; set-register '\"' {escaped_text}; execute-keys '%di<esc>P'; info -title {escaped_title} 'Press <ret> to submit' }}"
+                    );
+                    let _ = kak.send(&cmd);
+                } else {
+                    let cmd = format!(
+                        "evaluate-commands -client {escaped_client} %{{ edit -scratch *pi-editor*; info -title {escaped_title} 'Press <ret> to submit' }}"
+                    );
+                    let _ = kak.send(&cmd);
+                }
+                // Map <ret> to submit with this request's id
+                let escaped_id = crate::kakoune::session::kak_escape(id);
+                let map_cmd = format!(
+                    "evaluate-commands -buffer '*pi-editor*' %{{ map buffer normal <ret> ': pi-editor-submit {escaped_id}<ret>' }}"
+                );
+                let _ = kak.send(&map_cmd);
+            }
+            UiMethod::SetWidget { widget_key, widget_lines, widget_placement: _ } => {
+                match widget_lines {
+                    Some(ref lines) if !lines.is_empty() => {
+                        let content = lines.join("\n");
+                        let _ = kak.send(&kak.build_info(client, &widget_key, &content));
+                    }
+                    _ => {
+                        // Dismiss widget — info auto-dismisses on next action, nothing to do
+                    }
+                }
+            }
+            UiMethod::SetTitle { title } => {
+                let _ = kak.send(&kak.build_terminal_title(&title));
+            }
+            UiMethod::SetEditorText { text } => {
+                let _ = kak.send(&kak.build_set_option("pi_editor_prefill", &text));
+            }
             _ => {}
         }
     }
