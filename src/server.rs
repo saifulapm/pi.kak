@@ -178,6 +178,7 @@ pub struct Server {
     pub show_thinking: bool,
     pub context_window: u64, // model's context window size in tokens
     pub auto_compaction: bool,
+    pub auto_retry: bool,
     pub fifo_writer: Option<std::fs::File>,
     pub fifo_path: std::path::PathBuf,
 }
@@ -205,6 +206,7 @@ impl Server {
             show_thinking: false,
             context_window: 0,
             auto_compaction: false,
+            auto_retry: true,
             fifo_writer: None,
             fifo_path,
         }
@@ -928,8 +930,121 @@ impl Server {
             KakMessage::Shutdown { .. } => {
                 self.running = false;
             }
-            _ => {
-                // New variants not yet implemented in server
+            KakMessage::FollowUp { message, client } => {
+                let pi_cmd = PiCommand::FollowUp { message };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::CycleModel { client } => {
+                let pi_cmd = PiCommand::CycleModel;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::GetAvailableModels { client } => {
+                let pi_cmd = PiCommand::GetAvailableModels;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::SetThinkingLevel { client, level } => {
+                let pi_cmd = PiCommand::SetThinkingLevel { level };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::ToggleAutoCompaction { client } => {
+                self.auto_compaction = !self.auto_compaction;
+                let pi_cmd = PiCommand::SetAutoCompaction { enabled: self.auto_compaction };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                let msg = if self.auto_compaction { "auto-compaction: on" } else { "auto-compaction: off" };
+                let _ = kak.send(&kak.build_info(&client, "PI", msg));
+                self.client_name = client;
+            }
+            KakMessage::ToggleAutoRetry { client } => {
+                self.auto_retry = !self.auto_retry;
+                let pi_cmd = PiCommand::SetAutoRetry { enabled: self.auto_retry };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                let msg = if self.auto_retry { "auto-retry: on" } else { "auto-retry: off" };
+                let _ = kak.send(&kak.build_info(&client, "PI", msg));
+                self.client_name = client;
+            }
+            KakMessage::AbortRetry { .. } => {
+                let pi_cmd = PiCommand::AbortRetry;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+            }
+            KakMessage::RunBash { client, command } => {
+                let pi_cmd = PiCommand::Bash { command };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::AbortBash { .. } => {
+                let pi_cmd = PiCommand::AbortBash;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+            }
+            KakMessage::ExportHtml { client } => {
+                let pi_cmd = PiCommand::ExportHtml { output_path: None };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::SwitchSession { client, session_path } => {
+                let pi_cmd = PiCommand::SwitchSession { session_path };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::ForkConversation { client, entry_id } => {
+                let pi_cmd = PiCommand::Fork { entry_id };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::GetForkMessages { client } => {
+                let pi_cmd = PiCommand::GetForkMessages;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::GetLastAssistantText { client } => {
+                let pi_cmd = PiCommand::GetLastAssistantText;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::SetSessionName { client, name } => {
+                let pi_cmd = PiCommand::SetSessionName { name };
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
+            }
+            KakMessage::GetCommands { client } => {
+                let pi_cmd = PiCommand::GetCommands;
+                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                    let _ = pi.write_command(&json);
+                }
+                self.client_name = client;
             }
         }
     }
