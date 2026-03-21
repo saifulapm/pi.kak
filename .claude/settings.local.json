@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "additionalDirectories": [
+      "/Users/saiful/Sites/rust/pi-mono"
+    ]
+  }
+}
