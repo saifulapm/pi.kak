@@ -1045,15 +1045,28 @@ impl Server {
                 self.client_name = client;
             }
             KakMessage::Steer { message, client } => {
-                let pi_cmd = if self.is_streaming {
-                    PiCommand::Steer { message }
-                } else {
-                    PiCommand::FollowUp { message }
-                };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
                 self.client_name = client;
+                if self.is_streaming {
+                    let pi_cmd = PiCommand::Steer { message };
+                    if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                        let _ = pi.write_command(&json);
+                    }
+                } else {
+                    // Not streaming — treat as a regular prompt so agent starts
+                    if self.fifo_writer.is_none() {
+                        self.open_fifo(kak);
+                    }
+                    let user_section = renderer.format_user_section(&message);
+                    write_to_fifo(&mut self.fifo_writer, &user_section);
+                    let pi_cmd = PiCommand::Prompt {
+                        id: None,
+                        message,
+                        streaming_behavior: None,
+                    };
+                    if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                        let _ = pi.write_command(&json);
+                    }
+                }
             }
             KakMessage::Abort { .. } => {
                 let pi_cmd = PiCommand::Abort;
@@ -1132,11 +1145,29 @@ impl Server {
                 self.running = false;
             }
             KakMessage::FollowUp { message, client } => {
-                let pi_cmd = PiCommand::FollowUp { message };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
                 self.client_name = client;
+                if self.is_streaming {
+                    // Streaming — queue for after agent finishes
+                    let pi_cmd = PiCommand::FollowUp { message };
+                    if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                        let _ = pi.write_command(&json);
+                    }
+                } else {
+                    // Not streaming — treat as a regular prompt so agent starts
+                    if self.fifo_writer.is_none() {
+                        self.open_fifo(kak);
+                    }
+                    let user_section = renderer.format_user_section(&message);
+                    write_to_fifo(&mut self.fifo_writer, &user_section);
+                    let pi_cmd = PiCommand::Prompt {
+                        id: None,
+                        message,
+                        streaming_behavior: None,
+                    };
+                    if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                        let _ = pi.write_command(&json);
+                    }
+                }
             }
             KakMessage::CycleModel { client } => {
                 let pi_cmd = PiCommand::CycleModel;
