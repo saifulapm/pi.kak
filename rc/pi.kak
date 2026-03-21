@@ -88,7 +88,7 @@ define-command pi-start -docstring 'Start PI agent daemon' %{
 }
 
 # Auto-stop daemon when Kakoune session ends — send SIGTERM directly (fast, no subprocess)
-hook global KakEnd .* %{
+hook -always global KakEnd .* %{
   nop %sh{
     tmpdir="${TMPDIR:-/tmp}"
     pidfile="$tmpdir/kak-pi/$kak_session/pid"
