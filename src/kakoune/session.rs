@@ -126,6 +126,18 @@ impl KakSession {
             "evaluate-commands -no-hooks -client {escaped_client} %{{ prompt {escaped_prompt} {escaped_on_accept} }}"
         )
     }
+
+    /// Build a command to set a Kakoune register.
+    pub fn build_set_register(&self, reg: &str, content: &str) -> String {
+        let escaped_content = kak_escape(content);
+        format!("evaluate-commands -no-hooks %{{ set-register {reg} {escaped_content} }}")
+    }
+
+    /// Build a command to set the terminal title via escape sequence.
+    pub fn build_terminal_title(&self, title: &str) -> String {
+        let escaped = title.replace('\\', "\\\\").replace('\'', "");
+        format!("evaluate-commands -no-hooks %{{ nop %sh{{ printf '\\033]2;{escaped}\\a' }} }}")
+    }
 }
 
 #[cfg(test)]
@@ -178,5 +190,21 @@ mod tests {
         let session = KakSession::new("test-session");
         let cmd = session.build_edit_scratch("client0", "*scratch*");
         assert!(cmd.contains("edit -scratch"));
+    }
+
+    #[test]
+    fn test_set_register_command() {
+        let session = KakSession::new("test-session");
+        let cmd = session.build_set_register("dquote", "hello world");
+        assert!(cmd.contains("set-register dquote"));
+        assert!(cmd.contains("-no-hooks"));
+    }
+
+    #[test]
+    fn test_terminal_title_command() {
+        let session = KakSession::new("test-session");
+        let cmd = session.build_terminal_title("PI - my session");
+        assert!(cmd.contains("033]2;"));
+        assert!(cmd.contains("PI - my session"));
     }
 }
