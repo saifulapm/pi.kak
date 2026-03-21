@@ -56,6 +56,30 @@ pub fn ui_response_confirm(id: &str, client: &str, confirmed: bool) -> String {
     json!({ "type": "ui-response", "id": id, "confirmed": confirmed, "client": client }).to_string()
 }
 
+pub fn follow_up(client: &str, message: &str) -> String {
+    json!({ "type": "follow-up", "message": message, "client": client }).to_string()
+}
+
+pub fn set_thinking_level(client: &str, level: &str) -> String {
+    json!({ "type": "set-thinking-level", "client": client, "level": level }).to_string()
+}
+
+pub fn bash_cmd(client: &str, command: &str) -> String {
+    json!({ "type": "run-bash", "client": client, "command": command }).to_string()
+}
+
+pub fn switch_session(client: &str, session_path: &str) -> String {
+    json!({ "type": "switch-session", "client": client, "session_path": session_path }).to_string()
+}
+
+pub fn fork_msg(client: &str, entry_id: &str) -> String {
+    json!({ "type": "fork", "client": client, "entry_id": entry_id }).to_string()
+}
+
+pub fn set_session_name(client: &str, name: &str) -> String {
+    json!({ "type": "set-session-name", "client": client, "name": name }).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +113,53 @@ mod tests {
         let json = ui_response_confirm("abc", "c1", true);
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["confirmed"], true);
+    }
+
+    #[test]
+    fn test_follow_up() {
+        let json = follow_up("c1", "then what?");
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["type"], "follow-up");
+        assert_eq!(parsed["message"], "then what?");
+    }
+
+    #[test]
+    fn test_set_thinking_level() {
+        let json = set_thinking_level("c1", "high");
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["type"], "set-thinking-level");
+        assert_eq!(parsed["level"], "high");
+    }
+
+    #[test]
+    fn test_bash_cmd() {
+        let json = bash_cmd("c1", "echo \"hello world\"");
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["type"], "run-bash");
+        assert_eq!(parsed["command"], "echo \"hello world\"");
+    }
+
+    #[test]
+    fn test_switch_session() {
+        let json = switch_session("c1", "/tmp/session.jsonl");
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["type"], "switch-session");
+        assert_eq!(parsed["session_path"], "/tmp/session.jsonl");
+    }
+
+    #[test]
+    fn test_fork_msg() {
+        let json = fork_msg("c1", "entry-abc");
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["type"], "fork");
+        assert_eq!(parsed["entry_id"], "entry-abc");
+    }
+
+    #[test]
+    fn test_set_session_name() {
+        let json = set_session_name("c1", "my project");
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["type"], "set-session-name");
+        assert_eq!(parsed["name"], "my project");
     }
 }

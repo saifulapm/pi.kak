@@ -100,6 +100,36 @@ enum MsgKind {
         #[arg(long)] client: String,
         #[arg(long, action = clap::ArgAction::Set)] confirmed: bool,
     },
+    /// Follow-up message (queued for after agent finishes)
+    FollowUp {
+        #[arg(long)] client: String,
+        #[arg(long)] message: String,
+    },
+    /// Set thinking level
+    SetThinkingLevel {
+        #[arg(long)] client: String,
+        #[arg(long)] level: String,
+    },
+    /// Run bash command via PI
+    BashCmd {
+        #[arg(long)] client: String,
+        #[arg(long)] command: String,
+    },
+    /// Switch to different session
+    SwitchSession {
+        #[arg(long)] client: String,
+        #[arg(long = "session-path")] session_path: String,
+    },
+    /// Fork conversation from entry
+    ForkMsg {
+        #[arg(long)] client: String,
+        #[arg(long = "entry-id")] entry_id: String,
+    },
+    /// Set session display name
+    SessionName {
+        #[arg(long)] client: String,
+        #[arg(long)] name: String,
+    },
 }
 
 fn main() {
@@ -160,6 +190,18 @@ fn main() {
                     msg::ui_response(&id, &client, &value),
                 MsgKind::UiConfirm { id, client, confirmed } =>
                     msg::ui_response_confirm(&id, &client, confirmed),
+                MsgKind::FollowUp { client, message } =>
+                    msg::follow_up(&client, &message),
+                MsgKind::SetThinkingLevel { client, level } =>
+                    msg::set_thinking_level(&client, &level),
+                MsgKind::BashCmd { client, command } =>
+                    msg::bash_cmd(&client, &command),
+                MsgKind::SwitchSession { client, session_path } =>
+                    msg::switch_session(&client, &session_path),
+                MsgKind::ForkMsg { client, entry_id } =>
+                    msg::fork_msg(&client, &entry_id),
+                MsgKind::SessionName { client, name } =>
+                    msg::set_session_name(&client, &name),
             };
             println!("{json}");
         }
