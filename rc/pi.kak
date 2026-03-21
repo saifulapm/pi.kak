@@ -191,7 +191,7 @@ define-command -hidden pi-define-commands %{
         prompt "Model ID: " %{
           nop %sh{
             kak-pi msg set-model --client "$kak_client" \
-              --provider "$kak_reg_p" --model_id "$kak_text" \
+              --provider "$kak_reg_p" --model-id "$kak_text" \
               | kak-pi send --session "$kak_session" --stdin &
           }
         }

@@ -70,7 +70,7 @@ enum MsgKind {
     },
     /// Simple message (abort, shutdown, new-session, etc.)
     Simple {
-        #[arg(long, name = "type")] msg_type: String,
+        #[arg(long = "type")] msg_type: String,
         #[arg(long)] client: String,
     },
     /// Editor state update
