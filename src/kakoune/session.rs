@@ -43,7 +43,7 @@ impl KakSession {
         let escaped_fifo = kak_escape(fifo_path);
         let escaped_buffer = kak_escape(buffer);
         format!(
-            "evaluate-commands -no-hooks -client {escaped_client} %{{ edit -fifo {escaped_fifo} -scroll {escaped_buffer}; set-option buffer filetype markdown }}"
+            "evaluate-commands -client {escaped_client} %{{ edit -fifo {escaped_fifo} -scroll {escaped_buffer}; set-option buffer filetype markdown }}"
         )
     }
 
@@ -69,7 +69,7 @@ impl KakSession {
         let escaped_client = kak_escape(client);
         let escaped_buffer = kak_escape(buffer);
         format!(
-            "evaluate-commands -no-hooks -client {escaped_client} %{{ edit -scratch {escaped_buffer} }}"
+            "evaluate-commands -client {escaped_client} %{{ edit -scratch {escaped_buffer} }}"
         )
     }
 
@@ -78,7 +78,7 @@ impl KakSession {
         let escaped_client = kak_escape(client);
         let escaped_buffer = kak_escape(buffer);
         format!(
-            "evaluate-commands -no-hooks -client {escaped_client} %{{ edit -scratch {escaped_buffer}; set-option buffer filetype {filetype} }}"
+            "evaluate-commands -client {escaped_client} %{{ edit -scratch {escaped_buffer}; set-option buffer filetype {filetype} }}"
         )
     }
 
@@ -87,7 +87,7 @@ impl KakSession {
         let escaped_client = kak_escape(client);
         let escaped_path = kak_escape(path);
         format!(
-            "evaluate-commands -no-hooks -client {escaped_client} %{{ edit {escaped_path} }}"
+            "evaluate-commands -client {escaped_client} %{{ edit {escaped_path} }}"
         )
     }
 
