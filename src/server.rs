@@ -928,6 +928,9 @@ impl Server {
             KakMessage::Shutdown { .. } => {
                 self.running = false;
             }
+            _ => {
+                // New variants not yet implemented in server
+            }
         }
     }
 
