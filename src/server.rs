@@ -179,6 +179,7 @@ pub struct Server {
     pub context_window: u64, // model's context window size in tokens
     pub auto_compaction: bool,
     pub auto_retry: bool,
+    pub last_prompt_was_slash: bool, // track if last prompt was a / command
     pub fifo_writer: Option<std::fs::File>,
     pub fifo_path: std::path::PathBuf,
 }
@@ -207,6 +208,7 @@ impl Server {
             context_window: 0,
             auto_compaction: false,
             auto_retry: true,
+            last_prompt_was_slash: false,
             fifo_writer: None,
             fifo_path,
         }
@@ -961,6 +963,13 @@ impl Server {
                                 let _ = pi.write_command(&json);
                             }
                         }
+                        "prompt" => {
+                            // Slash command completed — show feedback if no agent_start follows
+                            if self.last_prompt_was_slash {
+                                self.last_prompt_was_slash = false;
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI", "command executed"));
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -1011,7 +1020,8 @@ impl Server {
                 context,
             } => {
                 // Slash commands (start with /) are sent as-is — no context prepend
-                let full_message = if message.starts_with('/') {
+                self.last_prompt_was_slash = message.starts_with('/');
+                let full_message = if self.last_prompt_was_slash {
                     message.clone()
                 } else {
                     let ctx_str = ClientStates::format_context(&context);
