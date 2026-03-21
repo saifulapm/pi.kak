@@ -1010,11 +1010,16 @@ impl Server {
                 client,
                 context,
             } => {
-                let ctx_str = ClientStates::format_context(&context);
-                let full_message = if ctx_str.is_empty() {
+                // Slash commands (start with /) are sent as-is — no context prepend
+                let full_message = if message.starts_with('/') {
                     message.clone()
                 } else {
-                    format!("{ctx_str}\n\n{message}")
+                    let ctx_str = ClientStates::format_context(&context);
+                    if ctx_str.is_empty() {
+                        message.clone()
+                    } else {
+                        format!("{ctx_str}\n\n{message}")
+                    }
                 };
 
                 // Ensure FIFO buffer is open
