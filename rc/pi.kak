@@ -26,7 +26,7 @@ face global PiThinking  +di@comment   # dim italic comment color
 # Buffer setup for *pi*
 # ---------------------------------------------------------------------------
 
-hook global BufCreate \*pi\* %{
+hook -group pi global BufCreate \*pi\* %{
     set-option buffer filetype markdown
     set-option buffer modelinefmt '{StatusLineMode}PI{StatusLine} %opt{pi_status} {StatusLineInfo}(%opt{pi_provider}) %opt{pi_model}{StatusLine} {StatusLineValue}%opt{pi_thinking}{StatusLine} %opt{pi_tokens} %opt{pi_context} {{mode_info}}'
     add-highlighter buffer/pi-wrap wrap -word -indent
@@ -34,7 +34,7 @@ hook global BufCreate \*pi\* %{
 }
 
 # Inline highlights on top of markdown — applied per window
-hook global WinDisplay \*pi\* %{
+hook -group pi global WinDisplay \*pi\* %{
     add-highlighter -override window/pi-you-label   regex '^\*\*You:\*\*' 0:PiYouLabel
     add-highlighter -override window/pi-pi-label    regex '^\*\*PI:\*\*' 0:PiPiLabel
     add-highlighter -override window/pi-bash-label  regex '^\*`\$ [^`]*`\*' 0:PiToolLabel
@@ -46,7 +46,7 @@ hook global WinDisplay \*pi\* %{
     add-highlighter -override window/pi-thinking/content region '<thinking>' '</thinking>' fill PiThinking
 }
 
-hook global WinDisplay (?!\*pi\*).* %{
+hook -group pi global WinDisplay (?!\*pi\*).* %{
     try %{ remove-highlighter window/pi-you-label }
     try %{ remove-highlighter window/pi-pi-label }
     try %{ remove-highlighter window/pi-bash-label }
@@ -232,6 +232,37 @@ define-command -hidden pi-define-commands %{
   define-command pi-reload -params 1 -docstring 'Reload buffer from disk' %{
     evaluate-commands -buffer %arg{1} %{ edit! %val{buffile} }
   }
+
+  hook -group pi-state global NormalIdle .* %{
+    evaluate-commands %sh{
+      escaped_sel=$(printf '%s' "$kak_selection" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
+      escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+      printf '{"type":"state","client":"%s","file":"%s","selection":"%s","cursor":{"line":%s,"col":%s},"language":"%s"}' \
+        "$kak_client" "$escaped_file" "$escaped_sel" \
+        "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  hook -group pi-state global InsertIdle .* %{
+    evaluate-commands %sh{
+      escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+      printf '{"type":"state","client":"%s","file":"%s","selection":"","cursor":{"line":%s,"col":%s},"language":"%s"}' \
+        "$kak_client" "$escaped_file" \
+        "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  hook -group pi-state global FocusIn .* %{
+    evaluate-commands %sh{
+      escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+      printf '{"type":"state","client":"%s","file":"%s","selection":"","cursor":{"line":%s,"col":%s},"language":"%s"}' \
+        "$kak_client" "$escaped_file" \
+        "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -313,6 +344,7 @@ define-command -hidden pi-navigate %{
 }
 
 define-command -hidden pi-remove-commands %{
+  remove-hooks global pi-state
   try %{ delete-command pi-stop }
   try %{ delete-command pi-open }
   try %{ delete-command pi-ask }
@@ -357,44 +389,6 @@ define-command -hidden pi-ui-respond-confirm -params 2 %{
     esac
     printf '{"type":"ui-response","id":"%s","confirmed":%s,"client":"%s"}' \
       "$id" "$confirmed" "$kak_client" \
-      | kak-pi send --session "$kak_session" --stdin &
-  }
-}
-
-# ---------------------------------------------------------------------------
-# State hooks — only active when daemon is running
-# ---------------------------------------------------------------------------
-
-hook global NormalIdle .* %{
-  evaluate-commands %sh{
-    [ -S "${TMPDIR:-/tmp}/kak-pi/$kak_session/sock" ] || exit
-    escaped_sel=$(printf '%s' "$kak_selection" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
-    escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-    printf '{"type":"state","client":"%s","file":"%s","selection":"%s","cursor":{"line":%s,"col":%s},"language":"%s"}' \
-      "$kak_client" "$escaped_file" "$escaped_sel" \
-      "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
-      | kak-pi send --session "$kak_session" --stdin &
-  }
-}
-
-hook global InsertIdle .* %{
-  evaluate-commands %sh{
-    [ -S "${TMPDIR:-/tmp}/kak-pi/$kak_session/sock" ] || exit
-    escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-    printf '{"type":"state","client":"%s","file":"%s","selection":"","cursor":{"line":%s,"col":%s},"language":"%s"}' \
-      "$kak_client" "$escaped_file" \
-      "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
-      | kak-pi send --session "$kak_session" --stdin &
-  }
-}
-
-hook global FocusIn .* %{
-  evaluate-commands %sh{
-    [ -S "${TMPDIR:-/tmp}/kak-pi/$kak_session/sock" ] || exit
-    escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-    printf '{"type":"state","client":"%s","file":"%s","selection":"","cursor":{"line":%s,"col":%s},"language":"%s"}' \
-      "$kak_client" "$escaped_file" \
-      "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
       | kak-pi send --session "$kak_session" --stdin &
   }
 }
