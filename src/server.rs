@@ -760,6 +760,135 @@ impl Server {
                                 }
                             }
                         }
+                        "set_thinking_level" => {
+                            if let Some(d) = data.as_ref() {
+                                if let Some(level) = d.get("level").and_then(|l| l.as_str()) {
+                                    let val = format!("think:{level}");
+                                    let _ = kak.send(&kak.build_set_option("pi_thinking", &val));
+                                }
+                            }
+                        }
+                        "set_auto_compaction" => {
+                            if let Some(d) = data.as_ref() {
+                                let enabled = d.get("enabled").and_then(|e| e.as_bool()).unwrap_or(false);
+                                self.auto_compaction = enabled;
+                            }
+                        }
+                        "set_auto_retry" => {
+                            if let Some(d) = data.as_ref() {
+                                let enabled = d.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true);
+                                self.auto_retry = enabled;
+                            }
+                        }
+                        "export_html" => {
+                            if let Some(d) = data.as_ref() {
+                                let path = d.get("path").and_then(|p| p.as_str()).unwrap_or("unknown");
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI Export", path));
+                            }
+                        }
+                        "bash" => {
+                            if let Some(d) = data.as_ref() {
+                                let output = d.get("output").and_then(|o| o.as_str()).unwrap_or("");
+                                let lines: Vec<&str> = output.lines().take(20).collect();
+                                let truncated = lines.join("\n");
+                                let _ = kak.send(&kak.build_info(&self.client_name, "bash", &truncated));
+                            }
+                        }
+                        "set_session_name" => {
+                            if let Some(d) = data.as_ref() {
+                                if let Some(name) = d.get("name").and_then(|n| n.as_str()) {
+                                    let _ = kak.send(&kak.build_info(&self.client_name, "PI", &format!("session: {name}")));
+                                }
+                            }
+                        }
+                        "get_last_assistant_text" => {
+                            if let Some(d) = data.as_ref() {
+                                if let Some(text) = d.get("text").and_then(|t| t.as_str()) {
+                                    let _ = kak.send(&kak.build_set_register("dquote", text));
+                                    let _ = kak.send(&kak.build_info(&self.client_name, "PI", "copied to \" register"));
+                                }
+                            }
+                        }
+                        "switch_session" => {
+                            self.reset_fifo(kak);
+                            if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
+                                let _ = pi.write_command(&json);
+                            }
+                        }
+                        "fork" => {
+                            self.reset_fifo(kak);
+                            if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
+                                let _ = pi.write_command(&json);
+                            }
+                        }
+                        "get_available_models" => {
+                            if let Some(d) = data.as_ref() {
+                                if let Some(models) = d.as_array() {
+                                    let menu_options: Vec<(String, String)> = models.iter()
+                                        .filter_map(|m| {
+                                            let name = m.get("name").and_then(|n| n.as_str())?;
+                                            let provider = m.get("provider").and_then(|p| p.as_str())?;
+                                            let id = m.get("id").and_then(|i| i.as_str())?;
+                                            let label = format!("{name} ({provider})");
+                                            let cmd = format!("pi-select-model {provider} {id}");
+                                            Some((label, cmd))
+                                        })
+                                        .collect();
+                                    if !menu_options.is_empty() {
+                                        let cmd = kak.build_menu(&self.client_name, &menu_options);
+                                        let _ = kak.send(&cmd);
+                                    }
+                                }
+                            }
+                        }
+                        "get_commands" => {
+                            if let Some(d) = data.as_ref() {
+                                if let Some(commands) = d.get("commands").and_then(|c| c.as_array())
+                                    .or_else(|| d.as_array())
+                                {
+                                    let menu_options: Vec<(String, String)> = commands.iter()
+                                        .filter_map(|c| {
+                                            let name = c.get("name").and_then(|n| n.as_str())?;
+                                            let desc = c.get("description").and_then(|d| d.as_str()).unwrap_or("");
+                                            let source = c.get("source").and_then(|s| s.as_str()).unwrap_or("");
+                                            let label = format!("/{name} [{source}] {desc}");
+                                            let cmd = format!("pi-select-command {name}");
+                                            Some((label, cmd))
+                                        })
+                                        .collect();
+                                    if !menu_options.is_empty() {
+                                        let cmd = kak.build_menu(&self.client_name, &menu_options);
+                                        let _ = kak.send(&cmd);
+                                    }
+                                }
+                            }
+                        }
+                        "get_fork_messages" => {
+                            if let Some(d) = data.as_ref() {
+                                if let Some(messages) = d.get("messages").and_then(|m| m.as_array())
+                                    .or_else(|| d.as_array())
+                                {
+                                    let menu_options: Vec<(String, String)> = messages.iter()
+                                        .filter_map(|m| {
+                                            let entry_id = m.get("entryId").and_then(|e| e.as_str())?;
+                                            let text = m.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                                            let truncated: String = text.chars().take(60).collect();
+                                            let label = if text.len() > 60 {
+                                                format!("{truncated}...")
+                                            } else {
+                                                truncated
+                                            };
+                                            let cmd = format!("pi-select-fork {entry_id}");
+                                            Some((label, cmd))
+                                        })
+                                        .collect();
+                                    if !menu_options.is_empty() {
+                                        let cmd = kak.build_menu(&self.client_name, &menu_options);
+                                        let _ = kak.send(&cmd);
+                                    }
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
