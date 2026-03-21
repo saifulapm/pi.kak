@@ -105,7 +105,7 @@ define-command -hidden pi-define-commands %{
 
   define-command pi-stop -docstring 'Stop PI daemon' %{
     nop %sh{
-      printf '{"type":"shutdown","client":"%s"}' "$kak_client" \
+      kak-pi msg simple --type shutdown --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
     pi-remove-commands
@@ -126,13 +126,11 @@ define-command -hidden pi-define-commands %{
 
   define-command pi-ask -docstring 'Prompt for a message and send to PI' %{
     prompt "PI: " %{
-      evaluate-commands %sh{
-        escaped_text=$(printf '%s' "$kak_text" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
-        escaped_sel=$(printf '%s' "$kak_selection" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
-        escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-        printf '{"type":"prompt","message":"%s","client":"%s","context":{"file":"%s","selection":"%s","cursor":{"line":%s,"col":%s},"language":"%s"}}' \
-          "$escaped_text" "$kak_client" "$escaped_file" "$escaped_sel" \
-          "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+      nop %sh{
+        kak-pi msg prompt --client "$kak_client" --message "$kak_text" \
+          --file "$kak_buffile" --selection "$kak_selection" \
+          --line "$kak_cursor_line" --col "$kak_cursor_column" \
+          --language "$kak_opt_filetype" \
           | kak-pi send --session "$kak_session" --stdin &
       }
     }
@@ -145,10 +143,8 @@ define-command -hidden pi-define-commands %{
 
   define-command pi-steer -docstring 'Send a steering message to PI' %{
     prompt "Steer: " %{
-      evaluate-commands %sh{
-        escaped_text=$(printf '%s' "$kak_text" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
-        printf '{"type":"steer","message":"%s","client":"%s"}' \
-          "$escaped_text" "$kak_client" \
+      nop %sh{
+        kak-pi msg steer --client "$kak_client" --message "$kak_text" \
           | kak-pi send --session "$kak_session" --stdin &
       }
     }
@@ -156,7 +152,7 @@ define-command -hidden pi-define-commands %{
 
   define-command pi-abort -docstring 'Abort current PI operation' %{
     nop %sh{
-      printf '{"type":"abort","client":"%s"}' "$kak_client" \
+      kak-pi msg simple --type abort --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
@@ -183,48 +179,50 @@ define-command -hidden pi-define-commands %{
 
   define-command pi-new-session -docstring 'Start a new PI conversation session' %{
     nop %sh{
-      printf '{"type":"new-session","client":"%s"}' "$kak_client" \
+      kak-pi msg simple --type new-session --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
 
   define-command pi-model -docstring 'Set PI model (provider + model ID)' %{
     prompt "Provider: " %{
-      evaluate-commands %sh{
-        provider=$(printf '%s' "$kak_text" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-        printf "prompt 'Model ID: ' %%{ evaluate-commands %%sh{\n"
-        printf "  model_id=\$(printf '%%s' \"\$kak_text\" | sed -e 's/\\\\\\\\/\\\\\\\\\\\\\\\\/g' -e 's/\"/\\\\\\\\\"/g')\n"
-        printf "  printf '{\"type\":\"set-model\",\"client\":\"%%s\",\"provider\":\"%s\",\"model_id\":\"%%s\"}' \"\$kak_client\" \"\$model_id\" \\\\\n" "$provider"
-        printf "    | kak-pi send --session \"\$kak_session\" --stdin &\n"
-        printf "} }\n"
+      evaluate-commands -save-regs p %{
+        set-register p %val{text}
+        prompt "Model ID: " %{
+          nop %sh{
+            kak-pi msg set-model --client "$kak_client" \
+              --provider "$kak_reg_p" --model_id "$kak_text" \
+              | kak-pi send --session "$kak_session" --stdin &
+          }
+        }
       }
     }
   }
 
   define-command pi-thinking -docstring 'Cycle PI thinking level' %{
     nop %sh{
-      printf '{"type":"cycle-thinking","client":"%s"}' "$kak_client" \
+      kak-pi msg simple --type cycle-thinking --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
 
   define-command pi-compact -docstring 'Compact PI conversation context' %{
     nop %sh{
-      printf '{"type":"compact","client":"%s"}' "$kak_client" \
+      kak-pi msg simple --type compact --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
 
   define-command pi-stats -docstring 'Refresh token usage and cost in statusline' %{
     nop %sh{
-      printf '{"type":"get-stats","client":"%s"}' "$kak_client" \
+      kak-pi msg simple --type get-stats --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
 
   define-command pi-toggle-thinking -docstring 'Toggle display of PI thinking blocks' %{
     nop %sh{
-      printf '{"type":"toggle-thinking","client":"%s"}' "$kak_client" \
+      kak-pi msg simple --type toggle-thinking --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
@@ -234,32 +232,28 @@ define-command -hidden pi-define-commands %{
   }
 
   hook -group pi-state global NormalIdle .* %{
-    evaluate-commands %sh{
-      escaped_sel=$(printf '%s' "$kak_selection" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
-      escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-      printf '{"type":"state","client":"%s","file":"%s","selection":"%s","cursor":{"line":%s,"col":%s},"language":"%s"}' \
-        "$kak_client" "$escaped_file" "$escaped_sel" \
-        "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+    nop %sh{
+      kak-pi msg state --client "$kak_client" --file "$kak_buffile" \
+        --selection "$kak_selection" --line "$kak_cursor_line" \
+        --col "$kak_cursor_column" --language "$kak_opt_filetype" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
 
   hook -group pi-state global InsertIdle .* %{
-    evaluate-commands %sh{
-      escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-      printf '{"type":"state","client":"%s","file":"%s","selection":"","cursor":{"line":%s,"col":%s},"language":"%s"}' \
-        "$kak_client" "$escaped_file" \
-        "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+    nop %sh{
+      kak-pi msg state --client "$kak_client" --file "$kak_buffile" \
+        --line "$kak_cursor_line" --col "$kak_cursor_column" \
+        --language "$kak_opt_filetype" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
 
   hook -group pi-state global FocusIn .* %{
-    evaluate-commands %sh{
-      escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-      printf '{"type":"state","client":"%s","file":"%s","selection":"","cursor":{"line":%s,"col":%s},"language":"%s"}' \
-        "$kak_client" "$escaped_file" \
-        "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+    nop %sh{
+      kak-pi msg state --client "$kak_client" --file "$kak_buffile" \
+        --line "$kak_cursor_line" --col "$kak_cursor_column" \
+        --language "$kak_opt_filetype" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
@@ -271,26 +265,22 @@ define-command -hidden pi-define-commands %{
 
 define-command -hidden pi-send-compose %{
   execute-keys '%"ty'
-  evaluate-commands %sh{
-    escaped_text=$(printf '%s' "$kak_reg_t" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
-    escaped_sel=$(printf '%s' "$kak_selection" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
-    escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-    printf '{"type":"prompt","message":"%s","client":"%s","context":{"file":"%s","selection":"%s","cursor":{"line":%s,"col":%s},"language":"%s"}}' \
-      "$escaped_text" "$kak_client" "$escaped_file" "$escaped_sel" \
-      "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+  nop %sh{
+    kak-pi msg prompt --client "$kak_client" --message "$kak_reg_t" \
+      --file "$kak_buffile" --selection "$kak_selection" \
+      --line "$kak_cursor_line" --col "$kak_cursor_column" \
+      --language "$kak_opt_filetype" \
       | kak-pi send --session "$kak_session" --stdin &
   }
   delete-buffer *pi-input*
 }
 
 define-command -hidden pi-send-with-action -params 1 %{
-  evaluate-commands %sh{
-    escaped_action=$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-    escaped_sel=$(printf '%s' "$kak_selection" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\n' ' ')
-    escaped_file=$(printf '%s' "$kak_buffile" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-    printf '{"type":"prompt","message":"%s","client":"%s","context":{"file":"%s","selection":"%s","cursor":{"line":%s,"col":%s},"language":"%s"}}' \
-      "$escaped_action" "$kak_client" "$escaped_file" "$escaped_sel" \
-      "$kak_cursor_line" "$kak_cursor_column" "$kak_opt_filetype" \
+  nop %sh{
+    kak-pi msg prompt --client "$kak_client" --message "$1" \
+      --file "$kak_buffile" --selection "$kak_selection" \
+      --line "$kak_cursor_line" --col "$kak_cursor_column" \
+      --language "$kak_opt_filetype" \
       | kak-pi send --session "$kak_session" --stdin &
   }
 }
@@ -370,25 +360,19 @@ define-command -hidden pi-remove-commands %{
 # ---------------------------------------------------------------------------
 
 define-command -hidden pi-ui-respond -params 2 %{
-  evaluate-commands %sh{
-    id="$1"
-    value=$(printf '%s' "$2" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-    printf '{"type":"ui-response","id":"%s","value":"%s","client":"%s"}' \
-      "$id" "$value" "$kak_client" \
+  nop %sh{
+    kak-pi msg ui-response --id "$1" --value "$2" --client "$kak_client" \
       | kak-pi send --session "$kak_session" --stdin &
   }
 }
 
 define-command -hidden pi-ui-respond-confirm -params 2 %{
-  evaluate-commands %sh{
-    id="$1"
-    answer="$2"
-    case "$answer" in
-      y|Y|yes|Yes|YES) confirmed="true" ;;
-      *) confirmed="false" ;;
+  nop %sh{
+    case "$2" in
+      y|Y|yes|Yes|YES) confirmed=true ;;
+      *) confirmed=false ;;
     esac
-    printf '{"type":"ui-response","id":"%s","confirmed":%s,"client":"%s"}' \
-      "$id" "$confirmed" "$kak_client" \
+    kak-pi msg ui-confirm --id "$1" --client "$kak_client" --confirmed "$confirmed" \
       | kak-pi send --session "$kak_session" --stdin &
   }
 }
