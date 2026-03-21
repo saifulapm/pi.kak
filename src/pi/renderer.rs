@@ -19,7 +19,7 @@ impl Renderer {
     }
 
     pub fn format_pi_header(&self) -> String {
-        "**PI:**".to_string()
+        "**PI:** ".to_string()
     }
 
     pub fn format_bash_start(&self, command: &str, lang: &str) -> String {
@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn test_format_pi_header() {
         let r = Renderer::new();
-        assert_eq!(r.format_pi_header(), "**PI:**");
+        assert_eq!(r.format_pi_header(), "**PI:** ");
     }
 
     #[test]
