@@ -1,5 +1,6 @@
 mod client;
 mod kakoune;
+mod msg;
 mod pi;
 mod server;
 
@@ -42,6 +43,62 @@ enum Commands {
         stdin: bool,
         /// Message JSON (when not using --stdin)
         message: Option<String>,
+    },
+    /// Build a JSON message and print to stdout
+    Msg {
+        #[command(subcommand)]
+        kind: MsgKind,
+    },
+}
+
+#[derive(Subcommand)]
+enum MsgKind {
+    /// Prompt message with context
+    Prompt {
+        #[arg(long)] client: String,
+        #[arg(long)] message: String,
+        #[arg(long, default_value = "")] file: String,
+        #[arg(long, default_value = "")] selection: String,
+        #[arg(long, default_value = "0")] line: String,
+        #[arg(long, default_value = "0")] col: String,
+        #[arg(long, default_value = "")] language: String,
+    },
+    /// Steer message
+    Steer {
+        #[arg(long)] client: String,
+        #[arg(long)] message: String,
+    },
+    /// Simple message (abort, shutdown, new-session, etc.)
+    Simple {
+        #[arg(long, name = "type")] msg_type: String,
+        #[arg(long)] client: String,
+    },
+    /// Editor state update
+    State {
+        #[arg(long)] client: String,
+        #[arg(long, default_value = "")] file: String,
+        #[arg(long, default_value = "")] selection: String,
+        #[arg(long, default_value = "0")] line: String,
+        #[arg(long, default_value = "0")] col: String,
+        #[arg(long, default_value = "")] language: String,
+    },
+    /// Set model
+    SetModel {
+        #[arg(long)] client: String,
+        #[arg(long)] provider: String,
+        #[arg(long)] model_id: String,
+    },
+    /// UI response with value
+    UiResponse {
+        #[arg(long)] id: String,
+        #[arg(long)] client: String,
+        #[arg(long)] value: String,
+    },
+    /// UI response with confirmation
+    UiConfirm {
+        #[arg(long)] id: String,
+        #[arg(long)] client: String,
+        #[arg(long, action = clap::ArgAction::Set)] confirmed: bool,
     },
 }
 
@@ -86,6 +143,25 @@ fn main() {
                 eprintln!("server error: {e}");
                 process::exit(1);
             }
+        }
+        Commands::Msg { kind } => {
+            let json = match kind {
+                MsgKind::Prompt { client, message, file, selection, line, col, language } =>
+                    msg::prompt(&client, &message, &file, &selection, &line, &col, &language),
+                MsgKind::Steer { client, message } =>
+                    msg::steer(&client, &message),
+                MsgKind::Simple { msg_type, client } =>
+                    msg::simple(&msg_type, &client),
+                MsgKind::State { client, file, selection, line, col, language } =>
+                    msg::state(&client, &file, &selection, &line, &col, &language),
+                MsgKind::SetModel { client, provider, model_id } =>
+                    msg::set_model(&client, &provider, &model_id),
+                MsgKind::UiResponse { id, client, value } =>
+                    msg::ui_response(&id, &client, &value),
+                MsgKind::UiConfirm { id, client, confirmed } =>
+                    msg::ui_response_confirm(&id, &client, confirmed),
+            };
+            println!("{json}");
         }
         Commands::Send { session, stdin, message } => {
             let msg = if stdin {
