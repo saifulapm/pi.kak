@@ -489,6 +489,7 @@ impl Server {
         match event {
             PiEvent::AgentStart => {
                 self.is_streaming = true;
+                self.last_prompt_was_slash = false; // agent started, slash command DID produce output
                 let cmd = kak.build_set_option("pi_status", "[streaming]");
                 let _ = kak.send(&cmd);
                 // Ensure FIFO is open
@@ -905,13 +906,14 @@ impl Server {
                                     let menu_options: Vec<(String, String)> = commands.iter()
                                         .filter_map(|c| {
                                             let name = c.get("name").and_then(|n| n.as_str())?;
+                                            let source = c.get("source").and_then(|s| s.as_str()).unwrap_or("");
                                             let desc = c.get("description").and_then(|d| d.as_str()).unwrap_or("");
-                                            let desc_clean: String = desc.replace('\n', " ").replace('\'', "");
-                                            let desc_short: String = desc_clean.chars().take(50).collect();
-                                            let label = if name.starts_with("skill:") {
-                                                format!("/{name}")
-                                            } else {
-                                                format!("/{name} -- {desc_short}")
+                                            let desc_clean: String = desc.replace('\n', " ").replace('\'', "").replace('"', "");
+                                            let desc_short: String = desc_clean.chars().take(40).collect();
+                                            let label = match source {
+                                                "prompt" => format!("/{name} [prompt] {desc_short}"),
+                                                "skill" => format!("/{name}"),
+                                                _ => format!("/{name} [ext] {desc_short}"),
                                             };
                                             let cmd = format!("pi-select-command {name}");
                                             Some((label, cmd))
@@ -964,10 +966,12 @@ impl Server {
                             }
                         }
                         "prompt" => {
-                            // Slash command completed — show feedback if no agent_start follows
                             if self.last_prompt_was_slash {
                                 self.last_prompt_was_slash = false;
-                                let _ = kak.send(&kak.build_info(&self.client_name, "PI", "command executed"));
+                                // Extension commands with custom TUI are no-ops in RPC mode.
+                                // If no agent_start event follows, the command had no effect.
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI",
+                                    "command ran but produced no output (interactive-only).\nUse pi-ask to ask PI about this feature instead."));
                             }
                         }
                         _ => {}
