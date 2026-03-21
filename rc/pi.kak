@@ -9,6 +9,7 @@ declare-option -hidden str pi_thinking ""
 declare-option -hidden str pi_tokens ""
 declare-option -hidden str pi_context ""
 declare-option -hidden str pi_provider ""
+declare-option -hidden str pi_editor_prefill ""
 
 # ---------------------------------------------------------------------------
 # Faces for *pi* buffer labels
@@ -96,6 +97,8 @@ hook -always global KakEnd .* %{
     kill "$(cat "$pidfile")" 2>/dev/null
   }
 }
+
+declare-user-mode pi
 
 # ---------------------------------------------------------------------------
 # Hidden: defines all pi-* commands (called by pi-start on success)
@@ -231,6 +234,198 @@ define-command -hidden pi-define-commands %{
     evaluate-commands -buffer %arg{1} %{ edit! %val{buffile} }
   }
 
+  define-command pi-follow-up -docstring 'Queue follow-up message for after agent finishes' %{
+    prompt "Follow-up: " %{
+      nop %sh{
+        kak-pi msg follow-up --client "$kak_client" --message "$kak_text" \
+          | kak-pi send --session "$kak_session" --stdin &
+      }
+    }
+  }
+
+  define-command pi-cycle-model -docstring 'Cycle to next available model' %{
+    nop %sh{
+      kak-pi msg simple --type cycle-model --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-models -docstring 'Pick model from available models' %{
+    nop %sh{
+      kak-pi msg simple --type get-available-models --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-thinking-level -docstring 'Set thinking level' %{
+    prompt "Level (off/minimal/low/medium/high/xhigh): " %{
+      nop %sh{
+        kak-pi msg set-thinking-level --client "$kak_client" --level "$kak_text" \
+          | kak-pi send --session "$kak_session" --stdin &
+      }
+    }
+  }
+
+  define-command pi-auto-compaction -docstring 'Toggle auto-compaction' %{
+    nop %sh{
+      kak-pi msg simple --type toggle-auto-compaction --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-auto-retry -docstring 'Toggle auto-retry' %{
+    nop %sh{
+      kak-pi msg simple --type toggle-auto-retry --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-abort-retry -docstring 'Abort current retry' %{
+    nop %sh{
+      kak-pi msg simple --type abort-retry --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-bash -docstring 'Run bash command via PI (tracked in session)' %{
+    prompt "$ " %{
+      nop %sh{
+        kak-pi msg bash-cmd --client "$kak_client" --command "$kak_text" \
+          | kak-pi send --session "$kak_session" --stdin &
+      }
+    }
+  }
+
+  define-command pi-abort-bash -docstring 'Abort running bash command' %{
+    nop %sh{
+      kak-pi msg simple --type abort-bash --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-export -docstring 'Export session to HTML' %{
+    nop %sh{
+      kak-pi msg simple --type export-html --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-session -docstring 'Show session info and stats' %{
+    nop %sh{
+      kak-pi msg simple --type get-stats --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-fork -docstring 'Fork conversation from previous message' %{
+    nop %sh{
+      kak-pi msg simple --type get-fork-messages --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-resume -docstring 'Resume a different session' %{
+    prompt "Session path: " %{
+      nop %sh{
+        kak-pi msg switch-session --client "$kak_client" \
+          --session-path "$kak_text" \
+          | kak-pi send --session "$kak_session" --stdin &
+      }
+    }
+  }
+
+  define-command pi-copy -docstring 'Copy last PI response to register' %{
+    nop %sh{
+      kak-pi msg simple --type get-last-assistant-text --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-name -docstring 'Set session display name' %{
+    prompt "Name: " %{
+      nop %sh{
+        kak-pi msg session-name --client "$kak_client" --name "$kak_text" \
+          | kak-pi send --session "$kak_session" --stdin &
+      }
+    }
+  }
+
+  define-command pi-commands -docstring 'Pick and run a slash command' %{
+    nop %sh{
+      kak-pi msg simple --type get-commands --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command pi-hotkeys -docstring 'Show PI key mappings' %{
+    info -title "PI Hotkeys" "a  ask          m  pick model    /  slash commands
+s  steer         M  cycle model   b  bash command
+f  follow-up     t  cycle think   e  export HTML
+c  compose       T  set think     y  copy response
+o  open buffer   k  compact       i  session info
+q  abort         n  new session   N  name session
+F  fork          r  resume        S  refresh stats
+x  stop          ?  this help"
+  }
+
+  define-command -hidden pi-select-model -params 2 %{
+    nop %sh{
+      kak-pi msg set-model --client "$kak_client" \
+        --provider "$1" --model-id "$2" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command -hidden pi-select-fork -params 1 %{
+    nop %sh{
+      kak-pi msg fork-msg --client "$kak_client" --entry-id "$1" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command -hidden pi-select-command -params 1 %{
+    nop %sh{
+      kak-pi msg prompt --client "$kak_client" --message "/$1" \
+        --file "$kak_buffile" --selection "$kak_selection" \
+        --line "$kak_cursor_line" --col "$kak_cursor_column" \
+        --language "$kak_opt_filetype" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+  }
+
+  define-command -hidden pi-editor-submit -params 1 %{
+    execute-keys '%"ty'
+    nop %sh{
+      kak-pi msg ui-response --id "$1" --value "$kak_reg_t" --client "$kak_client" \
+        | kak-pi send --session "$kak_session" --stdin &
+    }
+    delete-buffer *pi-editor*
+  }
+
+  map global pi a ': pi-ask<ret>'              -docstring 'ask'
+  map global pi s ': pi-steer<ret>'            -docstring 'steer'
+  map global pi f ': pi-follow-up<ret>'        -docstring 'follow-up'
+  map global pi c ': pi-compose<ret>'          -docstring 'compose'
+  map global pi o ': pi-open<ret>'             -docstring 'open buffer'
+  map global pi q ': pi-abort<ret>'            -docstring 'abort'
+  map global pi n ': pi-new-session<ret>'      -docstring 'new session'
+  map global pi m ': pi-models<ret>'           -docstring 'pick model'
+  map global pi M ': pi-cycle-model<ret>'      -docstring 'cycle model'
+  map global pi t ': pi-thinking<ret>'         -docstring 'cycle thinking'
+  map global pi T ': pi-thinking-level<ret>'   -docstring 'set thinking level'
+  map global pi k ': pi-compact<ret>'          -docstring 'compact'
+  map global pi / ': pi-commands<ret>'         -docstring 'slash commands'
+  map global pi b ': pi-bash<ret>'             -docstring 'bash command'
+  map global pi e ': pi-export<ret>'           -docstring 'export HTML'
+  map global pi y ': pi-copy<ret>'             -docstring 'copy last response'
+  map global pi i ': pi-session<ret>'          -docstring 'session info'
+  map global pi N ': pi-name<ret>'             -docstring 'name session'
+  map global pi F ': pi-fork<ret>'             -docstring 'fork'
+  map global pi r ': pi-resume<ret>'           -docstring 'resume session'
+  map global pi S ': pi-stats<ret>'            -docstring 'refresh stats'
+  map global pi x ': pi-stop<ret>'             -docstring 'stop'
+  map global pi ? ': pi-hotkeys<ret>'          -docstring 'show hotkeys'
+
   hook -group pi-state global NormalIdle .* %{
     nop %sh{
       kak-pi msg state --client "$kak_client" --file "$kak_buffile" \
@@ -335,6 +530,11 @@ define-command -hidden pi-navigate %{
 
 define-command -hidden pi-remove-commands %{
   remove-hooks global pi-state
+  evaluate-commands %sh{
+    for key in a s f c o q n m M t T k / b e y i N F r S x ?; do
+      printf "unmap global pi %s\n" "$key"
+    done
+  }
   try %{ delete-command pi-stop }
   try %{ delete-command pi-open }
   try %{ delete-command pi-ask }
@@ -353,6 +553,27 @@ define-command -hidden pi-remove-commands %{
   try %{ delete-command pi-stats }
   try %{ delete-command pi-toggle-thinking }
   try %{ delete-command pi-reload }
+  try %{ delete-command pi-follow-up }
+  try %{ delete-command pi-cycle-model }
+  try %{ delete-command pi-models }
+  try %{ delete-command pi-thinking-level }
+  try %{ delete-command pi-auto-compaction }
+  try %{ delete-command pi-auto-retry }
+  try %{ delete-command pi-abort-retry }
+  try %{ delete-command pi-bash }
+  try %{ delete-command pi-abort-bash }
+  try %{ delete-command pi-export }
+  try %{ delete-command pi-session }
+  try %{ delete-command pi-fork }
+  try %{ delete-command pi-resume }
+  try %{ delete-command pi-copy }
+  try %{ delete-command pi-name }
+  try %{ delete-command pi-commands }
+  try %{ delete-command pi-hotkeys }
+  try %{ delete-command pi-select-model }
+  try %{ delete-command pi-select-fork }
+  try %{ delete-command pi-select-command }
+  try %{ delete-command pi-editor-submit }
 }
 
 # ---------------------------------------------------------------------------
