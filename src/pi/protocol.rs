@@ -57,6 +57,53 @@ pub enum PiCommand {
         #[serde(skip_serializing_if = "Option::is_none")]
         cancelled: Option<bool>,
     },
+    #[serde(rename = "cycle_model")]
+    CycleModel,
+    #[serde(rename = "get_available_models")]
+    GetAvailableModels,
+    #[serde(rename = "set_thinking_level")]
+    SetThinkingLevel {
+        level: String,
+    },
+    #[serde(rename = "set_auto_compaction")]
+    SetAutoCompaction {
+        enabled: bool,
+    },
+    #[serde(rename = "set_auto_retry")]
+    SetAutoRetry {
+        enabled: bool,
+    },
+    #[serde(rename = "abort_retry")]
+    AbortRetry,
+    Bash {
+        command: String,
+    },
+    #[serde(rename = "abort_bash")]
+    AbortBash,
+    #[serde(rename = "export_html")]
+    ExportHtml {
+        #[serde(rename = "outputPath", skip_serializing_if = "Option::is_none")]
+        output_path: Option<String>,
+    },
+    #[serde(rename = "switch_session")]
+    SwitchSession {
+        #[serde(rename = "sessionPath")]
+        session_path: String,
+    },
+    Fork {
+        #[serde(rename = "entryId")]
+        entry_id: String,
+    },
+    #[serde(rename = "get_fork_messages")]
+    GetForkMessages,
+    #[serde(rename = "get_last_assistant_text")]
+    GetLastAssistantText,
+    #[serde(rename = "set_session_name")]
+    SetSessionName {
+        name: String,
+    },
+    #[serde(rename = "get_commands")]
+    GetCommands,
 }
 
 // ---------------------------------------------------------------------------
@@ -580,6 +627,105 @@ mod tests {
         assert_eq!(v["id"], "ui1");
         assert_eq!(v["value"], "option_a");
         assert!(v.get("confirmed").is_none());
+    }
+
+    #[test]
+    fn serialize_cycle_model() {
+        let cmd = PiCommand::CycleModel;
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "cycle_model");
+    }
+
+    #[test]
+    fn serialize_set_thinking_level() {
+        let cmd = PiCommand::SetThinkingLevel { level: "high".into() };
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "set_thinking_level");
+        assert_eq!(v["level"], "high");
+    }
+
+    #[test]
+    fn serialize_set_auto_compaction() {
+        let cmd = PiCommand::SetAutoCompaction { enabled: false };
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "set_auto_compaction");
+        assert_eq!(v["enabled"], false);
+    }
+
+    #[test]
+    fn serialize_bash() {
+        let cmd = PiCommand::Bash { command: "ls -la".into() };
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "bash");
+        assert_eq!(v["command"], "ls -la");
+    }
+
+    #[test]
+    fn serialize_export_html() {
+        let cmd = PiCommand::ExportHtml { output_path: Some("/tmp/out.html".into()) };
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "export_html");
+        assert_eq!(v["outputPath"], "/tmp/out.html");
+    }
+
+    #[test]
+    fn serialize_export_html_no_path() {
+        let cmd = PiCommand::ExportHtml { output_path: None };
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "export_html");
+        assert!(v.get("outputPath").is_none());
+    }
+
+    #[test]
+    fn serialize_switch_session() {
+        let cmd = PiCommand::SwitchSession { session_path: "/tmp/s.jsonl".into() };
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "switch_session");
+        assert_eq!(v["sessionPath"], "/tmp/s.jsonl");
+    }
+
+    #[test]
+    fn serialize_fork() {
+        let cmd = PiCommand::Fork { entry_id: "abc123".into() };
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "fork");
+        assert_eq!(v["entryId"], "abc123");
+    }
+
+    #[test]
+    fn serialize_set_session_name() {
+        let cmd = PiCommand::SetSessionName { name: "my session".into() };
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "set_session_name");
+        assert_eq!(v["name"], "my session");
+    }
+
+    #[test]
+    fn serialize_get_commands() {
+        let cmd = PiCommand::GetCommands;
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "get_commands");
+    }
+
+    #[test]
+    fn serialize_get_available_models() {
+        let cmd = PiCommand::GetAvailableModels;
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "get_available_models");
+    }
+
+    #[test]
+    fn serialize_get_fork_messages() {
+        let cmd = PiCommand::GetForkMessages;
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "get_fork_messages");
+    }
+
+    #[test]
+    fn serialize_get_last_assistant_text() {
+        let cmd = PiCommand::GetLastAssistantText;
+        let v = serde_json::to_value(&cmd).unwrap();
+        assert_eq!(v["type"], "get_last_assistant_text");
     }
 
     // 18. parse unknown event
