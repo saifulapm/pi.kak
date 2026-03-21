@@ -142,6 +142,8 @@ define-command -hidden pi-define-commands %{
   define-command pi-compose -docstring 'Open scratch buffer for multi-line PI input' %{
     edit -scratch *pi-input*
     map buffer normal <ret> ': pi-send-compose<ret>'
+    alias buffer w pi-send-compose
+    alias buffer wq pi-send-compose
   }
 
   define-command pi-steer -docstring 'Send a steering message to PI' %{
@@ -150,6 +152,7 @@ define-command -hidden pi-define-commands %{
         kak-pi msg steer --client "$kak_client" --message "$kak_text" \
           | kak-pi send --session "$kak_session" --stdin &
       }
+      echo 'steered'
     }
   }
 
@@ -240,6 +243,7 @@ define-command -hidden pi-define-commands %{
         kak-pi msg follow-up --client "$kak_client" --message "$kak_text" \
           | kak-pi send --session "$kak_session" --stdin &
       }
+      echo 'follow-up queued'
     }
   }
 
@@ -258,12 +262,13 @@ define-command -hidden pi-define-commands %{
   }
 
   define-command pi-thinking-level -docstring 'Set thinking level' %{
-    prompt "Level (off/minimal/low/medium/high/xhigh): " %{
-      nop %sh{
-        kak-pi msg set-thinking-level --client "$kak_client" --level "$kak_text" \
-          | kak-pi send --session "$kak_session" --stdin &
-      }
-    }
+    menu \
+      'off'     'nop %%sh{ kak-pi msg set-thinking-level --client "$kak_client" --level off     | kak-pi send --session "$kak_session" --stdin & }' \
+      'minimal' 'nop %%sh{ kak-pi msg set-thinking-level --client "$kak_client" --level minimal | kak-pi send --session "$kak_session" --stdin & }' \
+      'low'     'nop %%sh{ kak-pi msg set-thinking-level --client "$kak_client" --level low     | kak-pi send --session "$kak_session" --stdin & }' \
+      'medium'  'nop %%sh{ kak-pi msg set-thinking-level --client "$kak_client" --level medium  | kak-pi send --session "$kak_session" --stdin & }' \
+      'high'    'nop %%sh{ kak-pi msg set-thinking-level --client "$kak_client" --level high    | kak-pi send --session "$kak_session" --stdin & }' \
+      'xhigh'   'nop %%sh{ kak-pi msg set-thinking-level --client "$kak_client" --level xhigh   | kak-pi send --session "$kak_session" --stdin & }'
   }
 
   define-command pi-auto-compaction -docstring 'Toggle auto-compaction' %{
@@ -325,12 +330,24 @@ define-command -hidden pi-define-commands %{
   }
 
   define-command pi-resume -docstring 'Resume a different session' %{
-    prompt "Session path: " %{
-      nop %sh{
-        kak-pi msg switch-session --client "$kak_client" \
-          --session-path "$kak_text" \
-          | kak-pi send --session "$kak_session" --stdin &
-      }
+    evaluate-commands %sh{
+      session_dir="$HOME/.pi/sessions"
+      if [ ! -d "$session_dir" ]; then
+        printf "echo 'no sessions found'\n"
+        exit
+      fi
+      items=""
+      for f in "$session_dir"/*.jsonl; do
+        [ -f "$f" ] || continue
+        name=$(basename "$f" .jsonl)
+        escaped_f=$(printf '%s' "$f" | sed "s/'/''/g")
+        items="$items '$name' 'nop %%sh{ kak-pi msg switch-session --client \"\$kak_client\" --session-path \"$escaped_f\" | kak-pi send --session \"\$kak_session\" --stdin & }'"
+      done
+      if [ -z "$items" ]; then
+        printf "echo 'no sessions found'\n"
+      else
+        printf "menu %s\n" "$items"
+      fi
     }
   }
 

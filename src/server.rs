@@ -664,6 +664,7 @@ impl Server {
                     let msg = error.as_deref().unwrap_or("unknown error");
                     let line = renderer.format_error(msg);
                     write_to_fifo(&mut self.fifo_writer, &line);
+                    let _ = kak.send(&kak.build_info(&self.client_name, "PI Error", msg));
                 } else {
                     // Extract useful info from successful responses
                     match command.as_str() {
@@ -702,7 +703,7 @@ impl Server {
                                 self.auto_compaction = auto;
                             }
                         }
-                        "set_model" | "cycle_model" => {
+                        "set_model" => {
                             if let Some(d) = data.as_ref() {
                                 let model = d.get("model").unwrap_or(d);
                                 let name = model.get("name")
@@ -717,12 +718,37 @@ impl Server {
                                 }
                             }
                         }
+                        "cycle_model" => {
+                            if let Some(d) = data.as_ref() {
+                                let model = d.get("model").unwrap_or(d);
+                                let name = model.get("name")
+                                    .and_then(|n| n.as_str())
+                                    .unwrap_or("");
+                                if !name.is_empty() {
+                                    let _ = kak.send(&kak.build_set_option("pi_model", name));
+                                    if let Some(provider) = model.get("provider").and_then(|p| p.as_str()) {
+                                        let _ = kak.send(&kak.build_set_option("pi_provider", provider));
+                                    }
+                                    if let Some(ctx) = model.get("contextWindow").and_then(|c| c.as_u64()) {
+                                        self.context_window = ctx;
+                                    }
+                                } else {
+                                    let _ = kak.send(&kak.build_info(&self.client_name, "PI", "only one model available"));
+                                }
+                            } else {
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI", "only one model available"));
+                            }
+                        }
                         "cycle_thinking_level" => {
                             if let Some(d) = data.as_ref() {
                                 if let Some(level) = d.get("level").and_then(|l| l.as_str()) {
                                     let val = format!("think:{level}");
                                     let _ = kak.send(&kak.build_set_option("pi_thinking", &val));
+                                } else {
+                                    let _ = kak.send(&kak.build_info(&self.client_name, "PI", "model doesn't support thinking levels"));
                                 }
+                            } else {
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI", "model doesn't support thinking levels"));
                             }
                         }
                         "get_session_stats" => {
@@ -758,6 +784,19 @@ impl Server {
                                     let ctx_val = format!("{pct:.1}%/{}k{auto}", self.context_window / 1000);
                                     let _ = kak.send(&kak.build_set_option("pi_context", &ctx_val));
                                 }
+
+                                // Show info popup with session details
+                                let session_file = d.get("sessionFile").and_then(|s| s.as_str()).unwrap_or("in-memory");
+                                let session_id = d.get("sessionId").and_then(|s| s.as_str()).unwrap_or("unknown");
+                                let total_msgs = d.get("totalMessages").and_then(|t| t.as_u64()).unwrap_or(0);
+                                let user_msgs = d.get("userMessages").and_then(|t| t.as_u64()).unwrap_or(0);
+                                let asst_msgs = d.get("assistantMessages").and_then(|t| t.as_u64()).unwrap_or(0);
+                                let tool_calls = d.get("toolCalls").and_then(|t| t.as_u64()).unwrap_or(0);
+                                let info_text = format!(
+                                    "Session: {session_id}\nFile: {session_file}\nMessages: {total_msgs} (up:{user_msgs} down:{asst_msgs})\nTools: {tool_calls}\nTokens: up:{} down:{} cache:{}\nCost: ${cost:.3}",
+                                    fmt_k(input), fmt_k(output), fmt_k(cache_read)
+                                );
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI Session", &info_text));
                             }
                         }
                         "set_thinking_level" => {
@@ -765,7 +804,11 @@ impl Server {
                                 if let Some(level) = d.get("level").and_then(|l| l.as_str()) {
                                     let val = format!("think:{level}");
                                     let _ = kak.send(&kak.build_set_option("pi_thinking", &val));
+                                } else {
+                                    let _ = kak.send(&kak.build_info(&self.client_name, "PI", "model doesn't support thinking levels"));
                                 }
+                            } else {
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI", "model doesn't support thinking levels"));
                             }
                         }
                         "set_auto_compaction" => {
@@ -795,11 +838,11 @@ impl Server {
                             }
                         }
                         "set_session_name" => {
-                            if let Some(d) = data.as_ref() {
-                                if let Some(name) = d.get("name").and_then(|n| n.as_str()) {
-                                    let _ = kak.send(&kak.build_info(&self.client_name, "PI", &format!("session: {name}")));
-                                }
-                            }
+                            let name = data.as_ref()
+                                .and_then(|d| d.get("name"))
+                                .and_then(|n| n.as_str())
+                                .unwrap_or("updated");
+                            let _ = kak.send(&kak.build_info(&self.client_name, "PI", &format!("session name: {name}")));
                         }
                         "get_last_assistant_text" => {
                             if let Some(d) = data.as_ref() {
@@ -823,21 +866,32 @@ impl Server {
                         }
                         "get_available_models" => {
                             if let Some(d) = data.as_ref() {
-                                if let Some(models) = d.as_array() {
+                                let models = d.as_array()
+                                    .or_else(|| d.get("data").and_then(|a| a.as_array()))
+                                    .or_else(|| d.get("models").and_then(|a| a.as_array()));
+                                if let Some(models) = models {
                                     let menu_options: Vec<(String, String)> = models.iter()
                                         .filter_map(|m| {
                                             let name = m.get("name").and_then(|n| n.as_str())?;
                                             let provider = m.get("provider").and_then(|p| p.as_str())?;
                                             let id = m.get("id").and_then(|i| i.as_str())?;
                                             let label = format!("{name} ({provider})");
-                                            let cmd = format!("pi-select-model {provider} {id}");
+                                            let escaped_id = id.replace('\'', "''");
+                                            let escaped_provider = provider.replace('\'', "''");
+                                            let cmd = format!("pi-select-model {escaped_provider} {escaped_id}");
                                             Some((label, cmd))
                                         })
                                         .collect();
                                     if !menu_options.is_empty() {
                                         let cmd = kak.build_menu(&self.client_name, &menu_options);
                                         let _ = kak.send(&cmd);
+                                    } else {
+                                        eprintln!("kak-pi: get_available_models returned empty model list");
+                                        let _ = kak.send(&kak.build_info(&self.client_name, "PI", "no models found"));
                                     }
+                                } else {
+                                    eprintln!("kak-pi: get_available_models unexpected data format: {d}");
+                                    let _ = kak.send(&kak.build_info(&self.client_name, "PI", "no models found"));
                                 }
                             }
                         }
@@ -850,8 +904,13 @@ impl Server {
                                         .filter_map(|c| {
                                             let name = c.get("name").and_then(|n| n.as_str())?;
                                             let desc = c.get("description").and_then(|d| d.as_str()).unwrap_or("");
-                                            let source = c.get("source").and_then(|s| s.as_str()).unwrap_or("");
-                                            let label = format!("/{name} [{source}] {desc}");
+                                            let desc_clean: String = desc.replace('\n', " ").replace('\'', "");
+                                            let desc_short: String = desc_clean.chars().take(50).collect();
+                                            let label = if name.starts_with("skill:") {
+                                                format!("/{name}")
+                                            } else {
+                                                format!("/{name} -- {desc_short}")
+                                            };
                                             let cmd = format!("pi-select-command {name}");
                                             Some((label, cmd))
                                         })
@@ -872,8 +931,9 @@ impl Server {
                                         .filter_map(|m| {
                                             let entry_id = m.get("entryId").and_then(|e| e.as_str())?;
                                             let text = m.get("text").and_then(|t| t.as_str()).unwrap_or("");
-                                            let truncated: String = text.chars().take(60).collect();
-                                            let label = if text.len() > 60 {
+                                            let sanitized: String = text.replace('\n', " ").replace('`', "").replace('\'', "");
+                                            let truncated: String = sanitized.chars().take(50).collect();
+                                            let label = if sanitized.chars().count() > 50 {
                                                 format!("{truncated}...")
                                             } else {
                                                 truncated
@@ -887,6 +947,18 @@ impl Server {
                                         let _ = kak.send(&cmd);
                                     }
                                 }
+                            }
+                        }
+                        "compact" => {
+                            if let Some(d) = data.as_ref() {
+                                let summary = d.get("summary").and_then(|s| s.as_str()).unwrap_or("context compacted");
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI Compact", summary));
+                            } else {
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI", "context compacted"));
+                            }
+                            // Refresh stats after compaction
+                            if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
+                                let _ = pi.write_command(&json);
                             }
                         }
                         _ => {}
