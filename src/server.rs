@@ -181,6 +181,7 @@ pub struct Server {
     pub auto_retry: bool,
     pub last_prompt_was_slash: bool, // track if last prompt was a / command
     pub show_session_info: bool,     // show info popup on next get_session_stats response
+    pub pending_fork_prompt: Option<String>, // message to send as prompt after fork completes
     pub fifo_writer: Option<std::fs::File>,
     pub fifo_path: std::path::PathBuf,
 }
@@ -211,6 +212,7 @@ impl Server {
             auto_retry: true,
             last_prompt_was_slash: false,
             show_session_info: false,
+            pending_fork_prompt: None,
             fifo_writer: None,
             fifo_path,
         }
@@ -1055,32 +1057,48 @@ impl Server {
                                                 }
                                             }
                                             "assistant" => {
+                                                // Only extract text content, skip tool calls
                                                 let text = msg.get("content")
                                                     .and_then(|c| {
                                                         if let Some(s) = c.as_str() {
                                                             Some(s.to_string())
                                                         } else if let Some(arr) = c.as_array() {
-                                                            Some(arr.iter()
+                                                            let texts: Vec<String> = arr.iter()
                                                                 .filter_map(|item| {
                                                                     if item.get("type").and_then(|t| t.as_str()) == Some("text") {
                                                                         item.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())
                                                                     } else { None }
                                                                 })
-                                                                .collect::<Vec<_>>()
-                                                                .join(""))
+                                                                .collect();
+                                                            if texts.is_empty() { None } else { Some(texts.join("")) }
                                                         } else { None }
-                                                    })
-                                                    .unwrap_or_default();
-                                                if !text.is_empty() {
-                                                    let header = renderer.format_pi_header();
-                                                    write_to_fifo(&mut self.fifo_writer, &header);
-                                                    write_to_fifo(&mut self.fifo_writer, &text);
-                                                    write_to_fifo(&mut self.fifo_writer, "\n\n");
+                                                    });
+                                                // Only show PI header if there's actual text (skip tool-call-only messages)
+                                                if let Some(text) = text {
+                                                    if !text.is_empty() {
+                                                        let header = renderer.format_pi_header();
+                                                        write_to_fifo(&mut self.fifo_writer, &header);
+                                                        write_to_fifo(&mut self.fifo_writer, &text);
+                                                        write_to_fifo(&mut self.fifo_writer, "\n\n");
+                                                    }
                                                 }
                                             }
                                             _ => {}
                                         }
                                     }
+                                }
+                            }
+                            // Send pending fork prompt after replaying conversation
+                            if let Some(fork_msg) = self.pending_fork_prompt.take() {
+                                let user_section = renderer.format_user_section(&fork_msg);
+                                write_to_fifo(&mut self.fifo_writer, &user_section);
+                                let pi_cmd = PiCommand::Prompt {
+                                    id: None,
+                                    message: fork_msg,
+                                    streaming_behavior: None,
+                                };
+                                if let Ok(json) = serde_json::to_string(&pi_cmd) {
+                                    let _ = pi.write_command(&json);
                                 }
                             }
                         }
@@ -1402,7 +1420,11 @@ impl Server {
                 }
                 self.client_name = client;
             }
-            KakMessage::ForkConversation { client, entry_id } => {
+            KakMessage::ForkConversation { client, entry_id, message } => {
+                // Store the prompt message to send AFTER fork completes
+                if !message.is_empty() {
+                    self.pending_fork_prompt = Some(message);
+                }
                 let pi_cmd = PiCommand::Fork { entry_id };
                 if let Ok(json) = serde_json::to_string(&pi_cmd) {
                     let _ = pi.write_command(&json);

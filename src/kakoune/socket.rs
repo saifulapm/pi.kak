@@ -133,6 +133,8 @@ pub enum KakMessage {
         client: String,
         #[serde(rename = "entry_id")]
         entry_id: String,
+        #[serde(default)]
+        message: String,
     },
     #[serde(rename = "get-fork-messages")]
     GetForkMessages {

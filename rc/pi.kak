@@ -434,14 +434,11 @@ S  refresh stats x  stop          ?  this help"
 
   define-command -hidden pi-select-fork %{
     nop %sh{
-      # Fork at the selected entry point
-      kak-pi msg fork-msg --client "$kak_client" --entry-id "$kak_opt_pi_fork_entry_id" \
-        | kak-pi send --session "$kak_session" --stdin &
-      # Send the (potentially edited) text as a new prompt
-      kak-pi msg prompt --client "$kak_client" --message "$kak_text" \
-        --file "$kak_buffile" --selection "$kak_selection" \
-        --line "$kak_cursor_line" --col "$kak_cursor_column" \
-        --language "$kak_opt_filetype" \
+      # Send fork with entry_id + edited message text
+      # Daemon handles: fork → reset FIFO → replay messages → send prompt
+      printf '{"type":"fork","client":"%s","entry_id":"%s","message":"%s"}' \
+        "$kak_client" "$kak_opt_pi_fork_entry_id" \
+        "$(printf '%s' "$kak_text" | sed 's/\\/\\\\/g; s/"/\\"/g')" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
