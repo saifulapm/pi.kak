@@ -33,6 +33,7 @@ impl ClientStates {
         }
     }
 
+    #[allow(dead_code)]
     pub fn get(&self, client: &str) -> Option<&EditorState> {
         self.states.iter().find(|(k, _)| k == client).map(|(_, v)| v)
     }
