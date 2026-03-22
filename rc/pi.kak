@@ -346,11 +346,13 @@ define-command -hidden pi-define-commands %{
         exit
       fi
       items=""
-      for f in "$session_dir"/*.jsonl; do
+      for f in $(ls -t "$session_dir"/*.jsonl 2>/dev/null); do
         [ -f "$f" ] || continue
-        name=$(basename "$f" .jsonl | cut -c1-30)
+        # Extract date from filename: 2026-03-22T08-45-04-497Z_uuid.jsonl → 2026-03-22 08:45
+        raw=$(basename "$f" .jsonl)
+        date_part=$(printf '%s' "$raw" | sed 's/T/ /; s/-\([0-9][0-9]\)-\([0-9][0-9]\)-[0-9]*Z_.*/:\1:\2/; s/_.*$//')
         escaped_f=$(printf '%s' "$f" | sed "s/'/''/g")
-        items="$items '$name' 'nop %%sh{ kak-pi msg switch-session --client \"\$kak_client\" --session-path \"$escaped_f\" | kak-pi send --session \"\$kak_session\" --stdin & }'"
+        items="$items '$date_part' 'nop %sh{ kak-pi msg switch-session --client \"\$kak_client\" --session-path \"$escaped_f\" | kak-pi send --session \"\$kak_session\" --stdin & }'"
       done
       if [ -z "$items" ]; then
         printf "echo 'no sessions found'\n"
