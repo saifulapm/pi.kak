@@ -333,9 +333,10 @@ define-command -hidden pi-define-commands %{
 
   define-command pi-resume -docstring 'Resume a different session' %{
     evaluate-commands %sh{
-      # PI stores sessions in ~/.pi/agent/sessions/<cwd-encoded>/
-      cwd_encoded=$(pwd | sed 's|/|-|g; s|^-||')
-      session_dir="$HOME/.pi/agent/sessions/-${cwd_encoded}-"
+      # PI stores sessions in ~/.pi/agent/sessions/--<cwd-encoded>--/
+      # Encoding: strip leading /, replace /\: with -, wrap in ----
+      cwd_encoded=$(pwd | sed 's|^/||; s|[/\\:]|-|g')
+      session_dir="$HOME/.pi/agent/sessions/--${cwd_encoded}--"
       if [ ! -d "$session_dir" ]; then
         # Try global sessions dir as fallback
         session_dir="$HOME/.pi/agent/sessions"
