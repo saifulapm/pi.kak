@@ -374,6 +374,26 @@ define-command -hidden pi-define-commands %{
     }
   }
 
+  define-command pi-widgets -docstring 'Show active PI widgets' %{
+    evaluate-commands %sh{
+      items=""
+      eval set -- "$kak_quoted_buflist"
+      for buf; do
+        case "$buf" in
+          '*pi-widget-'*)
+            escaped=$(printf '%s' "$buf" | sed "s/'/''/g")
+            items="$items '$buf' 'buffer ''$escaped'''"
+            ;;
+        esac
+      done
+      if [ -z "$items" ]; then
+        printf "echo 'no active widgets'\n"
+      else
+        printf "menu %s\n" "$items"
+      fi
+    }
+  }
+
   define-command pi-hotkeys -docstring 'Show PI key mappings' %{
     info -title "PI Hotkeys" "a  ask          m  pick model    /  slash commands
 s  steer         M  cycle model   b  bash command
@@ -381,8 +401,8 @@ f  follow-up     t  cycle think   e  export HTML
 c  compose       T  set think     y  copy response
 o  open buffer   k  compact       i  session info
 q  abort         n  new session   N  name session
-F  fork          r  resume        S  refresh stats
-x  stop          ?  this help"
+F  fork          r  resume        w  widgets
+S  refresh stats x  stop          ?  this help"
   }
 
   define-command -hidden pi-select-model -params 2 %{
@@ -441,6 +461,7 @@ x  stop          ?  this help"
   map global pi r ': pi-resume<ret>'           -docstring 'resume session'
   map global pi S ': pi-stats<ret>'            -docstring 'refresh stats'
   map global pi x ': pi-stop<ret>'             -docstring 'stop'
+  map global pi w ': pi-widgets<ret>'            -docstring 'widgets'
   map global pi ? ': pi-hotkeys<ret>'          -docstring 'show hotkeys'
 
   hook -group pi-state global NormalIdle .* %{
@@ -566,7 +587,7 @@ define-command -hidden pi-navigate %{
 define-command -hidden pi-remove-commands %{
   remove-hooks global pi-state
   evaluate-commands %sh{
-    for key in a s f c o q n m M t T k / b e y i N F r S x ?; do
+    for key in a s f c o q n m M t T k / b e y i N F r S w x ?; do
       printf "unmap global pi %s\n" "$key"
     done
   }
@@ -604,6 +625,7 @@ define-command -hidden pi-remove-commands %{
   try %{ delete-command pi-copy }
   try %{ delete-command pi-name }
   try %{ delete-command pi-commands }
+  try %{ delete-command pi-widgets }
   try %{ delete-command pi-hotkeys }
   try %{ delete-command pi-select-model }
   try %{ delete-command pi-select-fork }

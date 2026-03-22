@@ -138,6 +138,23 @@ impl KakSession {
         )
     }
 
+    /// Build commands to create/update a scratch buffer with content.
+    /// Creates the buffer if it doesn't exist, replaces content if it does.
+    pub fn build_scratch_buffer_update(&self, buffer: &str, content: &str) -> String {
+        let escaped_buffer = kak_escape(buffer);
+        let escaped_content = kak_escape(content);
+        // Use execute-keys '%R' to select all and replace with register content
+        format!(
+            "try %{{ buffer {escaped_buffer} }} catch %{{ edit -scratch {escaped_buffer} }}; evaluate-commands -no-hooks -buffer {escaped_buffer} %{{ set-register dquote {escaped_content}; execute-keys '%R' }}"
+        )
+    }
+
+    /// Build a command to delete a buffer if it exists.
+    pub fn build_delete_buffer(&self, buffer: &str) -> String {
+        let escaped_buffer = kak_escape(buffer);
+        format!("try %{{ delete-buffer {escaped_buffer} }}")
+    }
+
     /// Build a command to set a Kakoune register.
     pub fn build_set_register(&self, reg: &str, content: &str) -> String {
         let escaped_content = kak_escape(content);

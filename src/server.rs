@@ -1398,9 +1398,20 @@ impl Server {
                 );
                 let _ = kak.send(&map_cmd);
             }
-            UiMethod::SetWidget { .. } => {
-                // Kakoune info is too ephemeral for widgets — no good equivalent.
-                // Silently ignore.
+            UiMethod::SetWidget { widget_key, widget_lines, .. } => {
+                let buffer_name = format!("*pi-widget-{widget_key}*");
+                match widget_lines {
+                    Some(ref lines) if !lines.is_empty() => {
+                        let content = lines.join("\n");
+                        let cmd = kak.build_scratch_buffer_update(&buffer_name, &content);
+                        let _ = kak.send(&cmd);
+                    }
+                    _ => {
+                        // Dismiss widget — delete the buffer
+                        let cmd = kak.build_delete_buffer(&buffer_name);
+                        let _ = kak.send(&cmd);
+                    }
+                }
             }
             UiMethod::SetTitle { .. } => {
                 // Not useful in Kakoune — editor has its own title.
