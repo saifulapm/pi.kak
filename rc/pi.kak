@@ -537,9 +537,14 @@ define-command -hidden pi-navigate %{
 
     # Match: *edited `path`* or *created `path`*
     path=$(printf '%s' "$line" | sed -n 's/^\*\(edited\|created\) `\(.*\)`\*$/\2/p')
-    if [ -n "$path" ] && [ -f "$path" ]; then
-      escaped=$(printf '%s' "$path" | sed "s/'/''/g")
-      printf "edit '%s'\n" "$escaped"
+    if [ -n "$path" ]; then
+      case "$path" in
+        "~"*) path="$HOME${path#\~}" ;;
+      esac
+      if [ -f "$path" ]; then
+        escaped=$(printf '%s' "$path" | sed "s/'/''/g")
+        printf "edit '%s'\n" "$escaped"
+      fi
     fi
     }
   }

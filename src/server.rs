@@ -624,24 +624,37 @@ impl Server {
                 } else if tool_name == "edit" || tool_name == "Edit" {
                     // Path is in args (from ToolExecutionStart), not in result
                     let args = saved_args.as_ref();
-                    let path = args
+                    let raw_path = args
                         .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
                         .and_then(|p| p.as_str())
                         .or_else(|| result.as_ref().and_then(|r| r.get("path")).and_then(|p| p.as_str()))
                         .unwrap_or("unknown");
-                    let line = renderer.format_file_edit(path);
+                    // Resolve relative paths against daemon cwd
+                    let path = if raw_path != "unknown" && !raw_path.starts_with('/') {
+                        let full = std::path::Path::new(&self.cwd).join(raw_path);
+                        full.to_string_lossy().to_string()
+                    } else {
+                        raw_path.to_string()
+                    };
+                    let line = renderer.format_file_edit(&path);
                     write_to_fifo(&mut self.fifo_writer, &line);
                 } else if tool_name == "write" || tool_name == "Write" || tool_name == "create" || tool_name == "Create" {
                     let args = saved_args.as_ref();
-                    let path = args
+                    let raw_path = args
                         .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
                         .and_then(|p| p.as_str())
                         .or_else(|| result.as_ref().and_then(|r| r.get("path")).and_then(|p| p.as_str()))
                         .unwrap_or("unknown");
-                    let line = renderer.format_new_file(path);
+                    let path = if raw_path != "unknown" && !raw_path.starts_with('/') {
+                        let full = std::path::Path::new(&self.cwd).join(raw_path);
+                        full.to_string_lossy().to_string()
+                    } else {
+                        raw_path.to_string()
+                    };
+                    let line = renderer.format_new_file(&path);
                     write_to_fifo(&mut self.fifo_writer, &line);
                     // Auto-reload buffer
-                    let reload_cmd = kak.build_reload_buffer(path);
+                    let reload_cmd = kak.build_reload_buffer(&path);
                     let _ = kak.send(&reload_cmd);
                 } else if tool_name == "read" || tool_name == "Read" {
                     // Get file path and line range from saved args (ToolExecutionStart)
