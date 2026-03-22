@@ -480,16 +480,8 @@ impl Server {
     ) {
         let event: PiEvent = match serde_json::from_str(line) {
             Ok(e) => e,
-            Err(_) => {
-                // Non-JSON output from PI (e.g. extension console.log)
-                // Capture and show to user via FIFO
-                if !line.trim().is_empty() {
-                    if self.fifo_writer.is_none() {
-                        self.open_fifo(kak);
-                    }
-                    write_to_fifo(&mut self.fifo_writer, line);
-                    write_to_fifo(&mut self.fifo_writer, "\n");
-                }
+            Err(e) => {
+                eprintln!("failed to parse PI event: {e}: {line}");
                 return;
             }
         };
