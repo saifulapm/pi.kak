@@ -5,12 +5,52 @@ use std::time::{Duration, Instant};
 use mio::net::UnixListener;
 use mio::{Events, Interest, Poll, Token};
 
-use crate::kakoune::session::KakSession;
+use crate::kakoune::session::{kak_escape, KakSession};
 use crate::kakoune::socket::KakMessage;
 use crate::kakoune::state::ClientStates;
 use crate::pi::process::PiProcess;
 use crate::pi::protocol::{AssistantMessageEvent, PiCommand, PiEvent, UiMethod};
 use crate::pi::renderer::Renderer;
+
+/// Serialize a PiCommand to JSON and write it to the pi process.
+fn send_to_pi(pi: &mut PiProcess, cmd: &PiCommand) {
+    if let Ok(json) = serde_json::to_string(cmd) {
+        let _ = pi.write_command(&json);
+    }
+}
+
+/// Extract a file path from tool args or result, trying common field names.
+fn path_from_args(
+    args: Option<&serde_json::Value>,
+    result: Option<&serde_json::Value>,
+) -> String {
+    args.and_then(|a| {
+        a.get("file_path")
+            .or_else(|| a.get("filePath"))
+            .or_else(|| a.get("path"))
+    })
+    .and_then(|p| p.as_str())
+    .or_else(|| {
+        result
+            .and_then(|r| r.get("path"))
+            .and_then(|p| p.as_str())
+    })
+    .unwrap_or("unknown")
+    .to_string()
+}
+
+/// Strip context prefix prepended by kak-pi (File:/Language:/Selected code:).
+/// The actual user message is after the last \n\n separator.
+fn strip_context_prefix(text: &str) -> &str {
+    if text.starts_with("File:")
+        || text.starts_with("Language:")
+        || text.starts_with("Selected code:")
+    {
+        text.rsplit_once("\n\n").map(|(_, msg)| msg).unwrap_or(text)
+    } else {
+        text
+    }
+}
 
 /// Extract text from PI's content array format: [{"type":"text","text":"..."}]
 fn extract_text_content(value: &serde_json::Value) -> String {
@@ -197,6 +237,19 @@ fn write_to_fifo(writer: &mut Option<std::fs::File>, text: &str) {
 }
 
 impl Server {
+    /// Update Kakoune options and local state from a model JSON object.
+    fn update_model_info(&mut self, model_data: &serde_json::Value, kak: &KakSession) {
+        if let Some(name) = model_data.get("name").and_then(|n| n.as_str()) {
+            let _ = kak.send(&kak.build_set_option("pi_model", name));
+        }
+        if let Some(provider) = model_data.get("provider").and_then(|p| p.as_str()) {
+            let _ = kak.send(&kak.build_set_option("pi_provider", provider));
+        }
+        if let Some(ctx) = model_data.get("contextWindow").and_then(|c| c.as_u64()) {
+            self.context_window = ctx;
+        }
+    }
+
     pub fn new(session_name: String, client_name: String, cwd: String) -> Self {
         let tmp = std::env::temp_dir();
         let fifo_path = tmp.join("kak-pi").join(&session_name).join("fifo");
@@ -324,9 +377,7 @@ impl Server {
         eprintln!("server running for session={}", self.session_name);
 
         // Request initial state (model, thinking level)
-        if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
-            let _ = pi.write_command(&json);
-        }
+        send_to_pi(&mut pi, &PiCommand::GetState);
 
         while self.running {
             let timeout = if debounce.is_pending() {
@@ -415,7 +466,7 @@ impl Server {
                             };
                             let lines: Vec<String> = lb.drain_lines().collect();
                             for line in lines {
-                                Self::handle_kak_message_static(
+                                Self::handle_kak_message(
                                     self,
                                     &line,
                                     &kak,
@@ -515,9 +566,7 @@ impl Server {
                 debounce.reset();
                 write_to_fifo(&mut self.fifo_writer, "\n\n");
                 // Update token/cost stats
-                if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::GetSessionStats);
             }
             PiEvent::MessageUpdate {
                 assistant_message_event,
@@ -629,33 +678,27 @@ impl Server {
                     debounce.reset();
                 } else if tool_name == "edit" || tool_name == "Edit" {
                     // Path is in args (from ToolExecutionStart), not in result
-                    let args = saved_args.as_ref();
-                    let raw_path = args
-                        .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
-                        .and_then(|p| p.as_str())
-                        .or_else(|| result.as_ref().and_then(|r| r.get("path")).and_then(|p| p.as_str()))
-                        .unwrap_or("unknown");
+                    let raw_path = path_from_args(saved_args.as_ref(), result.as_ref());
                     // Resolve relative paths against daemon cwd
                     let path = if raw_path != "unknown" && !raw_path.starts_with('/') {
-                        let full = std::path::Path::new(&self.cwd).join(raw_path);
-                        full.to_string_lossy().to_string()
+                        std::path::Path::new(&self.cwd)
+                            .join(&raw_path)
+                            .to_string_lossy()
+                            .to_string()
                     } else {
-                        raw_path.to_string()
+                        raw_path
                     };
                     let line = renderer.format_file_edit(&path);
                     write_to_fifo(&mut self.fifo_writer, &line);
                 } else if tool_name == "write" || tool_name == "Write" || tool_name == "create" || tool_name == "Create" {
-                    let args = saved_args.as_ref();
-                    let raw_path = args
-                        .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
-                        .and_then(|p| p.as_str())
-                        .or_else(|| result.as_ref().and_then(|r| r.get("path")).and_then(|p| p.as_str()))
-                        .unwrap_or("unknown");
+                    let raw_path = path_from_args(saved_args.as_ref(), result.as_ref());
                     let path = if raw_path != "unknown" && !raw_path.starts_with('/') {
-                        let full = std::path::Path::new(&self.cwd).join(raw_path);
-                        full.to_string_lossy().to_string()
+                        std::path::Path::new(&self.cwd)
+                            .join(&raw_path)
+                            .to_string_lossy()
+                            .to_string()
                     } else {
-                        raw_path.to_string()
+                        raw_path
                     };
                     let line = renderer.format_new_file(&path);
                     write_to_fifo(&mut self.fifo_writer, &line);
@@ -665,10 +708,8 @@ impl Server {
                 } else if tool_name == "read" || tool_name == "Read" {
                     // Get file path and line range from saved args (ToolExecutionStart)
                     let args = saved_args.as_ref();
-                    let path = args
-                        .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("file");
+                    let path = path_from_args(args, None);
+                    let path = if path == "unknown" { "file".to_string() } else { path };
                     let offset = args.and_then(|a| a.get("offset")).and_then(|v| v.as_u64());
                     let limit = args.and_then(|a| a.get("limit")).and_then(|v| v.as_u64());
                     // Build label with line range if present
@@ -679,10 +720,10 @@ impl Server {
                     };
                     // Get content from result
                     let content = result.as_ref()
-                        .map(|r| extract_text_content(r))
+                        .map(extract_text_content)
                         .unwrap_or_default();
                     if !content.is_empty() {
-                        let lang = lang_from_path(path);
+                        let lang = lang_from_path(&path);
                         let section = renderer.format_read(&label, &content, lang, 10);
                         write_to_fifo(&mut self.fifo_writer, &section);
                     }
@@ -702,26 +743,9 @@ impl Server {
                     match command.as_str() {
                         "get_state" => {
                             if let Some(d) = data.as_ref() {
-                                // Model name
-                                if let Some(model_name) = d.get("model")
-                                    .and_then(|m| m.get("name"))
-                                    .and_then(|n| n.as_str())
-                                {
-                                    let _ = kak.send(&kak.build_set_option("pi_model", model_name));
-                                }
-                                // Provider
-                                if let Some(provider) = d.get("model")
-                                    .and_then(|m| m.get("provider"))
-                                    .and_then(|p| p.as_str())
-                                {
-                                    let _ = kak.send(&kak.build_set_option("pi_provider", provider));
-                                }
-                                // Context window size — store for percentage calc
-                                if let Some(ctx_window) = d.get("model")
-                                    .and_then(|m| m.get("contextWindow"))
-                                    .and_then(|c| c.as_u64())
-                                {
-                                    self.context_window = ctx_window;
+                                // Model info
+                                if let Some(model) = d.get("model") {
+                                    self.update_model_info(model, kak);
                                 }
                                 // Thinking level
                                 if let Some(level) = d.get("thinkingLevel").and_then(|l| l.as_str()) {
@@ -738,34 +762,16 @@ impl Server {
                         "set_model" => {
                             if let Some(d) = data.as_ref() {
                                 let model = d.get("model").unwrap_or(d);
-                                let name = model.get("name")
-                                    .and_then(|n| n.as_str())
-                                    .unwrap_or("");
-                                let _ = kak.send(&kak.build_set_option("pi_model", name));
-                                if let Some(provider) = model.get("provider").and_then(|p| p.as_str()) {
-                                    let _ = kak.send(&kak.build_set_option("pi_provider", provider));
-                                }
-                                if let Some(ctx) = model.get("contextWindow").and_then(|c| c.as_u64()) {
-                                    self.context_window = ctx;
-                                }
+                                self.update_model_info(model, kak);
                             }
                         }
                         "cycle_model" => {
                             if let Some(d) = data.as_ref() {
                                 let model = d.get("model").unwrap_or(d);
-                                let name = model.get("name")
-                                    .and_then(|n| n.as_str())
-                                    .unwrap_or("");
-                                if !name.is_empty() {
-                                    let _ = kak.send(&kak.build_set_option("pi_model", name));
-                                    if let Some(provider) = model.get("provider").and_then(|p| p.as_str()) {
-                                        let _ = kak.send(&kak.build_set_option("pi_provider", provider));
-                                    }
-                                    if let Some(ctx) = model.get("contextWindow").and_then(|c| c.as_u64()) {
-                                        self.context_window = ctx;
-                                    }
-                                } else {
+                                if model.get("name").and_then(|n| n.as_str()).unwrap_or("").is_empty() {
                                     let _ = kak.send(&kak.build_info(&self.client_name, "PI", "only one model available"));
+                                } else {
+                                    self.update_model_info(model, kak);
                                 }
                             } else {
                                 let _ = kak.send(&kak.build_info(&self.client_name, "PI", "only one model available"));
@@ -894,13 +900,9 @@ impl Server {
                                 .unwrap_or(false);
                             if !cancelled {
                                 self.reset_fifo(kak);
-                                if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
-                                    let _ = pi.write_command(&json);
-                                }
+                                send_to_pi(pi, &PiCommand::GetState);
                                 // Request messages to replay conversation in buffer
-                                if let Ok(json) = serde_json::to_string(&PiCommand::GetMessages) {
-                                    let _ = pi.write_command(&json);
-                                }
+                                send_to_pi(pi, &PiCommand::GetMessages);
                             }
                         }
                         "fork" => {
@@ -910,13 +912,9 @@ impl Server {
                                 .unwrap_or(false);
                             if !cancelled {
                                 self.reset_fifo(kak);
-                                if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
-                                    let _ = pi.write_command(&json);
-                                }
+                                send_to_pi(pi, &PiCommand::GetState);
                                 // Replay conversation in buffer
-                                if let Ok(json) = serde_json::to_string(&PiCommand::GetMessages) {
-                                    let _ = pi.write_command(&json);
-                                }
+                                send_to_pi(pi, &PiCommand::GetMessages);
                             } else {
                                 let _ = kak.send(&kak.build_info(&self.client_name, "PI", "fork cancelled"));
                             }
@@ -962,7 +960,7 @@ impl Server {
                                             let name = c.get("name").and_then(|n| n.as_str())?;
                                             let source = c.get("source").and_then(|s| s.as_str()).unwrap_or("");
                                             let desc = c.get("description").and_then(|d| d.as_str()).unwrap_or("");
-                                            let desc_clean: String = desc.replace('\n', " ").replace('\'', "").replace('"', "");
+                                            let desc_clean: String = desc.replace('\n', " ").replace(['\'', '"'], "");
                                             let desc_short: String = desc_clean.chars().take(40).collect();
                                             let label = match source {
                                                 "prompt" => format!("/{name} [prompt] {desc_short}"),
@@ -990,12 +988,8 @@ impl Server {
                                             let entry_id = m.get("entryId").and_then(|e| e.as_str())?;
                                             let raw = m.get("text").and_then(|t| t.as_str()).unwrap_or("");
                                             // Strip prepended context (File:/Language:/Selected code:)
-                                            let text = if raw.starts_with("File:") || raw.starts_with("Language:") || raw.starts_with("Selected code:") {
-                                                raw.rsplit_once("\n\n").map(|(_, msg)| msg).unwrap_or(raw)
-                                            } else {
-                                                raw
-                                            };
-                                            let sanitized: String = text.replace('\n', " ").replace('`', "").replace('\'', "");
+                                            let text = strip_context_prefix(raw);
+                                            let sanitized: String = text.replace('\n', " ").replace(['`', '\''], "");
                                             let truncated: String = sanitized.chars().take(50).collect();
                                             let label = if sanitized.chars().count() > 50 {
                                                 format!("{truncated}...")
@@ -1044,13 +1038,7 @@ impl Server {
                                                     .unwrap_or_default();
                                                 // Strip prepended context (File:/Language:/Selected code:)
                                                 // The actual user message is after the last \n\n
-                                                let text = if raw.starts_with("File:") || raw.starts_with("Language:") || raw.starts_with("Selected code:") {
-                                                    raw.rsplit_once("\n\n")
-                                                        .map(|(_, msg)| msg.to_string())
-                                                        .unwrap_or(raw)
-                                                } else {
-                                                    raw
-                                                };
+                                                let text = strip_context_prefix(&raw).to_string();
                                                 if !text.is_empty() {
                                                     let section = renderer.format_user_section(&text);
                                                     write_to_fifo(&mut self.fifo_writer, &section);
@@ -1108,9 +1096,7 @@ impl Server {
                                 let _ = kak.send(&kak.build_info(&self.client_name, "PI", "context compacted"));
                             }
                             // Refresh stats after compaction
-                            if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
-                                let _ = pi.write_command(&json);
-                            }
+                            send_to_pi(pi, &PiCommand::GetSessionStats);
                         }
                         "prompt" => {
                             if self.last_prompt_was_slash {
@@ -1150,7 +1136,7 @@ impl Server {
         }
     }
 
-    fn handle_kak_message_static(
+    fn handle_kak_message(
         &mut self,
         line: &str,
         kak: &KakSession,
@@ -1208,18 +1194,13 @@ impl Server {
                         streaming_behavior: None,
                     }
                 };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &pi_cmd);
                 self.client_name = client;
             }
             KakMessage::Steer { message, client } => {
                 self.client_name = client;
                 if self.is_streaming {
-                    let pi_cmd = PiCommand::Steer { message };
-                    if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                        let _ = pi.write_command(&json);
-                    }
+                    send_to_pi(pi, &PiCommand::Steer { message });
                 } else {
                     // Not streaming — treat as a regular prompt so agent starts
                     if self.fifo_writer.is_none() {
@@ -1227,57 +1208,34 @@ impl Server {
                     }
                     let user_section = renderer.format_user_section(&message);
                     write_to_fifo(&mut self.fifo_writer, &user_section);
-                    let pi_cmd = PiCommand::Prompt {
+                    send_to_pi(pi, &PiCommand::Prompt {
                         id: None,
                         message,
                         streaming_behavior: None,
-                    };
-                    if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                        let _ = pi.write_command(&json);
-                    }
+                    });
                 }
             }
             KakMessage::Abort { .. } => {
-                let pi_cmd = PiCommand::Abort;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::Abort);
             }
             KakMessage::NewSession { client } => {
-                let pi_cmd = PiCommand::NewSession;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::NewSession);
                 self.client_name = client;
                 // Close current FIFO, delete buffer, create new FIFO
                 self.reset_fifo(kak);
             }
             KakMessage::CycleThinking { .. } => {
-                let pi_cmd = PiCommand::CycleThinkingLevel;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::CycleThinkingLevel);
             }
             KakMessage::Compact { .. } => {
-                let pi_cmd = PiCommand::Compact {
-                    custom_instructions: None,
-                };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::Compact { custom_instructions: None });
             }
             KakMessage::SetModel {
                 provider,
                 model_id,
                 client,
             } => {
-                let pi_cmd = PiCommand::SetModel {
-                    provider,
-                    model_id,
-                };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::SetModel { provider, model_id });
                 self.client_name = client;
             }
             KakMessage::State(state) => {
@@ -1296,9 +1254,7 @@ impl Server {
                     confirmed,
                     cancelled,
                 };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &pi_cmd);
             }
             KakMessage::ToggleThinking { .. } => {
                 self.show_thinking = !self.show_thinking;
@@ -1306,15 +1262,11 @@ impl Server {
                 let _ = kak.send(&kak.build_set_option("pi_status", status));
             }
             KakMessage::GetStats { .. } => {
-                if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::GetSessionStats);
             }
             KakMessage::GetSessionInfo { .. } => {
                 self.show_session_info = true;
-                if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::GetSessionStats);
             }
             KakMessage::Shutdown { .. } => {
                 self.running = false;
@@ -1323,10 +1275,7 @@ impl Server {
                 self.client_name = client;
                 if self.is_streaming {
                     // Streaming — queue for after agent finishes
-                    let pi_cmd = PiCommand::FollowUp { message };
-                    if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                        let _ = pi.write_command(&json);
-                    }
+                    send_to_pi(pi, &PiCommand::FollowUp { message });
                 } else {
                     // Not streaming — treat as a regular prompt so agent starts
                     if self.fifo_writer.is_none() {
@@ -1334,88 +1283,55 @@ impl Server {
                     }
                     let user_section = renderer.format_user_section(&message);
                     write_to_fifo(&mut self.fifo_writer, &user_section);
-                    let pi_cmd = PiCommand::Prompt {
+                    send_to_pi(pi, &PiCommand::Prompt {
                         id: None,
                         message,
                         streaming_behavior: None,
-                    };
-                    if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                        let _ = pi.write_command(&json);
-                    }
+                    });
                 }
             }
             KakMessage::CycleModel { client } => {
-                let pi_cmd = PiCommand::CycleModel;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::CycleModel);
                 self.client_name = client;
             }
             KakMessage::GetAvailableModels { client } => {
-                let pi_cmd = PiCommand::GetAvailableModels;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::GetAvailableModels);
                 self.client_name = client;
             }
             KakMessage::SetThinkingLevel { client, level } => {
-                let pi_cmd = PiCommand::SetThinkingLevel { level };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::SetThinkingLevel { level });
                 self.client_name = client;
             }
             KakMessage::ToggleAutoCompaction { client } => {
                 self.auto_compaction = !self.auto_compaction;
-                let pi_cmd = PiCommand::SetAutoCompaction { enabled: self.auto_compaction };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::SetAutoCompaction { enabled: self.auto_compaction });
                 let msg = if self.auto_compaction { "auto-compaction: on" } else { "auto-compaction: off" };
                 let _ = kak.send(&kak.build_info(&client, "PI", msg));
                 self.client_name = client;
             }
             KakMessage::ToggleAutoRetry { client } => {
                 self.auto_retry = !self.auto_retry;
-                let pi_cmd = PiCommand::SetAutoRetry { enabled: self.auto_retry };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::SetAutoRetry { enabled: self.auto_retry });
                 let msg = if self.auto_retry { "auto-retry: on" } else { "auto-retry: off" };
                 let _ = kak.send(&kak.build_info(&client, "PI", msg));
                 self.client_name = client;
             }
             KakMessage::AbortRetry { .. } => {
-                let pi_cmd = PiCommand::AbortRetry;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::AbortRetry);
             }
             KakMessage::RunBash { client, command } => {
-                let pi_cmd = PiCommand::Bash { command };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::Bash { command });
                 self.client_name = client;
             }
             KakMessage::AbortBash { .. } => {
-                let pi_cmd = PiCommand::AbortBash;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::AbortBash);
             }
             KakMessage::ExportHtml { client } => {
-                let pi_cmd = PiCommand::ExportHtml { output_path: None };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::ExportHtml { output_path: None });
                 self.client_name = client;
             }
             KakMessage::SwitchSession { client, session_path } => {
-                let pi_cmd = PiCommand::SwitchSession { session_path };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::SwitchSession { session_path });
                 self.client_name = client;
             }
             KakMessage::ForkConversation { client, entry_id, message } => {
@@ -1423,38 +1339,23 @@ impl Server {
                 if !message.is_empty() {
                     self.pending_fork_prompt = Some(message);
                 }
-                let pi_cmd = PiCommand::Fork { entry_id };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::Fork { entry_id });
                 self.client_name = client;
             }
             KakMessage::GetForkMessages { client } => {
-                let pi_cmd = PiCommand::GetForkMessages;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::GetForkMessages);
                 self.client_name = client;
             }
             KakMessage::GetLastAssistantText { client } => {
-                let pi_cmd = PiCommand::GetLastAssistantText;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::GetLastAssistantText);
                 self.client_name = client;
             }
             KakMessage::SetSessionName { client, name } => {
-                let pi_cmd = PiCommand::SetSessionName { name };
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::SetSessionName { name });
                 self.client_name = client;
             }
             KakMessage::GetCommands { client } => {
-                let pi_cmd = PiCommand::GetCommands;
-                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                    let _ = pi.write_command(&json);
-                }
+                send_to_pi(pi, &PiCommand::GetCommands);
                 self.client_name = client;
             }
         }
@@ -1473,10 +1374,12 @@ impl Server {
                 options,
                 ..
             } => {
+                let escaped_id_val = kak_escape(id);
                 let menu_options: Vec<(String, String)> = options
                     .iter()
                     .map(|opt| {
-                        let cmd = format!("pi-ui-respond {id} {opt}");
+                        let escaped_opt = kak_escape(opt);
+                        let cmd = format!("pi-ui-respond {escaped_id_val} {escaped_opt}");
                         (opt.clone(), cmd)
                     })
                     .collect();
@@ -1484,17 +1387,18 @@ impl Server {
                 let _ = kak.send(&cmd);
             }
             UiMethod::Confirm { title, .. } => {
-                let on_accept =
-                    format!("pi-ui-respond-confirm {id} %val{{text}}");
+                let escaped_id_val = kak_escape(id);
+                let on_accept = format!("pi-ui-respond-confirm {escaped_id_val} %val{{text}}");
                 let prompt = format!("{title} (y/n): ");
                 let cmd = kak.build_prompt(client, &prompt, &on_accept);
                 let _ = kak.send(&cmd);
             }
             UiMethod::Input { title, placeholder, .. } => {
-                let on_accept = format!("pi-ui-respond {id} %val{{text}}");
+                let escaped_id_val = kak_escape(id);
+                let on_accept = format!("pi-ui-respond {escaped_id_val} %val{{text}}");
                 let prompt_label = format!("{title}: ");
                 if let Some(init) = placeholder {
-                    let cmd = kak.build_prompt_with_init(client, &prompt_label, &init, &on_accept);
+                    let cmd = kak.build_prompt_with_init(client, &prompt_label, init, &on_accept);
                     let _ = kak.send(&cmd);
                 } else {
                     let cmd = kak.build_prompt(client, &prompt_label, &on_accept);
@@ -1513,7 +1417,7 @@ impl Server {
             UiMethod::Editor { title, prefill } => {
                 // Open scratch buffer for multi-line editing
                 let escaped_client = crate::kakoune::session::kak_escape(client);
-                let escaped_title = crate::kakoune::session::kak_escape(&title);
+                let escaped_title = crate::kakoune::session::kak_escape(title);
                 if let Some(text) = &prefill {
                     let escaped_text = crate::kakoune::session::kak_escape(text);
                     let cmd = format!(
@@ -1557,7 +1461,7 @@ impl Server {
                 // Not useful in Kakoune — editor has its own title.
             }
             UiMethod::SetEditorText { text } => {
-                let _ = kak.send(&kak.build_set_option("pi_editor_prefill", &text));
+                let _ = kak.send(&kak.build_set_option("pi_editor_prefill", text));
             }
             _ => {}
         }

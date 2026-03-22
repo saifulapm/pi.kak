@@ -63,34 +63,6 @@ impl KakSession {
         format!("evaluate-commands -no-hooks %{{ set-option global {name} {escaped_value} }}")
     }
 
-    /// Build an edit -scratch command for a specific client.
-    /// If filetype is provided, also sets the buffer filetype.
-    pub fn build_edit_scratch(&self, client: &str, buffer: &str) -> String {
-        let escaped_client = kak_escape(client);
-        let escaped_buffer = kak_escape(buffer);
-        format!(
-            "evaluate-commands -client {escaped_client} %{{ edit -scratch {escaped_buffer} }}"
-        )
-    }
-
-    /// Build edit -scratch + set filetype in one command.
-    pub fn build_edit_scratch_with_filetype(&self, client: &str, buffer: &str, filetype: &str) -> String {
-        let escaped_client = kak_escape(client);
-        let escaped_buffer = kak_escape(buffer);
-        format!(
-            "evaluate-commands -client {escaped_client} %{{ edit -scratch {escaped_buffer}; set-option buffer filetype {filetype} }}"
-        )
-    }
-
-    /// Build an edit command to open a file in a specific client.
-    pub fn build_edit_file(&self, client: &str, path: &str) -> String {
-        let escaped_client = kak_escape(client);
-        let escaped_path = kak_escape(path);
-        format!(
-            "evaluate-commands -client {escaped_client} %{{ edit {escaped_path} }}"
-        )
-    }
-
     /// Build a command to reload a buffer from disk.
     pub fn build_reload_buffer(&self, path: &str) -> String {
         let escaped_path = kak_escape(path);
@@ -135,21 +107,6 @@ impl KakSession {
         let escaped_on_accept = kak_escape(on_accept);
         format!(
             "evaluate-commands -no-hooks -client {escaped_client} %{{ prompt -init {escaped_init} {escaped_prompt} {escaped_on_accept} }}"
-        )
-    }
-
-    /// Build commands to create/update a scratch buffer with content.
-    /// Creates the buffer if it doesn't exist, replaces content if it does.
-    /// Needs a client to create scratch buffers (edit -scratch requires client context).
-    pub fn build_scratch_buffer_update(&self, client: &str, buffer: &str, content: &str) -> String {
-        let escaped_client = kak_escape(client);
-        let escaped_buffer = kak_escape(buffer);
-        let escaped_content = kak_escape(content);
-        // 1. Ensure buffer exists: try to access it, if missing create it
-        //    (edit -scratch needs client context; ga switches back to prev buffer)
-        // 2. Update content via -buffer context (session-level, no client needed)
-        format!(
-            "evaluate-commands -try-client {escaped_client} %{{ try %{{ evaluate-commands -buffer {escaped_buffer} nop }} catch %{{ edit -scratch {escaped_buffer}; execute-keys ga }} }}\nevaluate-commands -no-hooks -buffer {escaped_buffer} %{{ set-register dquote {escaped_content}; execute-keys '%R' }}"
         )
     }
 
@@ -210,13 +167,6 @@ mod tests {
         let session = KakSession::new("test-session");
         let cmd = session.build_set_option("pi_status", "ready");
         assert!(cmd.contains("set-option global pi_status"));
-    }
-
-    #[test]
-    fn test_edit_scratch_command() {
-        let session = KakSession::new("test-session");
-        let cmd = session.build_edit_scratch("client0", "*scratch*");
-        assert!(cmd.contains("edit -scratch"));
     }
 
     #[test]

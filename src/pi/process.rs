@@ -67,10 +67,6 @@ impl PiProcess {
         self.child.try_wait()
     }
 
-    /// Returns the OS-assigned process ID of the child.
-    pub fn id(&self) -> u32 {
-        self.child.id()
-    }
 }
 
 impl Drop for PiProcess {

@@ -1,5 +1,5 @@
 fn shorten_path(path: &str) -> String {
-    if let Some(home) = std::env::var("HOME").ok() {
+    if let Ok(home) = std::env::var("HOME") {
         if let Some(rest) = path.strip_prefix(&home) {
             return format!("~{rest}");
         }
@@ -74,16 +74,16 @@ impl Renderer {
         format!("**error:** {message}\n")
     }
 
-    pub fn format_separator(&self) -> String {
-        "\n".to_string()
-    }
-
     pub fn truncate_output(&self, output: &str, max_bytes: usize) -> String {
         if output.len() <= max_bytes {
             return output.to_string();
         }
 
-        let slice = &output[..max_bytes];
+        let mut end = max_bytes;
+        while end > 0 && !output.is_char_boundary(end) {
+            end -= 1;
+        }
+        let slice = &output[..end];
         let truncated = match slice.rfind('\n') {
             Some(pos) => &slice[..pos + 1],
             None => slice,
@@ -149,12 +149,6 @@ mod tests {
         let out = r.format_error("something broke");
         assert!(out.contains("error"));
         assert!(out.contains("something broke"));
-    }
-
-    #[test]
-    fn test_format_separator() {
-        let r = Renderer::new();
-        assert_eq!(r.format_separator(), "\n");
     }
 
     #[test]
