@@ -607,11 +607,13 @@ impl Server {
                     } else {
                         String::new()
                     };
-                    // Write complete block: header + collapsed output + footer
+                    // Write complete block: header + output + footer
                     let lang = lang_from_bash_cmd(bash_cmd_str);
                     let header = renderer.format_bash_start(bash_cmd_str, lang);
                     write_to_fifo(&mut self.fifo_writer, &header);
-                    if !output.is_empty() {
+                    if output.is_empty() {
+                        write_to_fifo(&mut self.fifo_writer, "(no output)\n");
+                    } else {
                         let collapsed = renderer.collapse_output(&output, 10);
                         write_to_fifo(&mut self.fifo_writer, &collapsed);
                     }
