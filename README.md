@@ -1,6 +1,6 @@
 # kak-pi
 
-Full [PI](https://github.com/mariozechner/pi) integration for [Kakoune](https://kakoune.org). Stream AI responses, run tools, manage sessions, fork conversations — all from your editor.
+Full [PI](https://pi.dev/) integration for [Kakoune](https://kakoune.org). Stream AI responses, run tools, manage sessions, fork conversations — all from your editor.
 
 [![asciicast](https://asciinema.org/a/KuJ6IHCUNSXVcyNp.svg)](https://asciinema.org/a/KuJ6IHCUNSXVcyNp)
 
@@ -17,7 +17,7 @@ Full [PI](https://github.com/mariozechner/pi) integration for [Kakoune](https://
 
 ## Install
 
-Requires [PI](https://github.com/mariozechner/pi) (`pi` CLI) and Rust toolchain.
+Requires [PI](https://pi.dev/) (`pi` CLI) and Rust toolchain.
 
 ```sh
 git clone https://github.com/nicholasgasior/kak-pi.git
