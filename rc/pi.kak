@@ -38,11 +38,11 @@ hook -group pi global BufCreate \*pi\* %{
 hook -group pi global WinDisplay \*pi\* %{
     add-highlighter -override window/pi-you-label   regex '^\*\*You:\*\*' 0:PiYouLabel
     add-highlighter -override window/pi-pi-label    regex '^\*\*PI:\*\*' 0:PiPiLabel
-    add-highlighter -override window/pi-bash-label  regex '^\*`\$ [^`]*`\*' 0:PiToolLabel
-    add-highlighter -override window/pi-read-label  regex '^\*`read [^`]*`\*' 0:PiToolLabel
-    add-highlighter -override window/pi-edit-label  regex '^\*edited `[^`]*`\*' 0:PiToolLabel
-    add-highlighter -override window/pi-new-label   regex '^\*created `[^`]*`\*' 0:PiToolLabel
-    add-highlighter -override window/pi-error-label regex '^\*\*error:\*\*' 0:PiPiLabel
+    add-highlighter -override window/pi-bash-label  regex '\*`\$ [^`]*`\*' 0:PiToolLabel
+    add-highlighter -override window/pi-read-label  regex '\*`read [^`]*`\*' 0:PiToolLabel
+    add-highlighter -override window/pi-edit-label  regex '\*edited `[^`]*`\*' 0:PiToolLabel
+    add-highlighter -override window/pi-new-label   regex '\*created `[^`]*`\*' 0:PiToolLabel
+    add-highlighter -override window/pi-error-label regex '\*\*error:\*\*' 0:PiPiLabel
     add-highlighter -override window/pi-thinking regions
     add-highlighter -override window/pi-thinking/content region '<thinking>' '</thinking>' fill PiThinking
 }
@@ -508,13 +508,21 @@ define-command -hidden pi-navigate %{
     read_path=$(printf '%s' "$line" | sed -n 's/.*\*`read \(.*\)`\*.*/\1/p')
     if [ -n "$read_path" ]; then
       file=$(printf '%s' "$read_path" | sed 's/:[0-9-]*$//')
-      start_line=$(printf '%s' "$read_path" | sed -n 's/.*:\([0-9]*\).*/\1/p')
+      start_line=$(printf '%s' "$read_path" | sed -n 's/.*:\([0-9]*\)-[0-9]*/\1/p')
+      end_line=$(printf '%s' "$read_path" | sed -n 's/.*:[0-9]*-\([0-9]*\)/\1/p')
+      # Fallback: single line number (no range)
+      if [ -z "$start_line" ]; then
+        start_line=$(printf '%s' "$read_path" | sed -n 's/.*:\([0-9]*\)$/\1/p')
+      fi
       case "$file" in
         "~"*) file="$HOME${file#\~}" ;;
       esac
       if [ -f "$file" ]; then
         escaped=$(printf '%s' "$file" | sed "s/'/''/g")
-        if [ -n "$start_line" ]; then
+        if [ -n "$start_line" ] && [ -n "$end_line" ]; then
+          # Open file, go to start line, select lines start..end
+          printf "edit '%s' %s; select %s.1,%s.999999\n" "$escaped" "$start_line" "$start_line" "$end_line"
+        elif [ -n "$start_line" ]; then
           printf "edit '%s' %s\n" "$escaped" "$start_line"
         else
           printf "edit '%s'\n" "$escaped"
