@@ -319,7 +319,7 @@ define-command -hidden pi-define-commands %{
 
   define-command pi-session -docstring 'Show session info and stats' %{
     nop %sh{
-      kak-pi msg simple --type get-stats --client "$kak_client" \
+      kak-pi msg simple --type get-session-info --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
@@ -333,7 +333,13 @@ define-command -hidden pi-define-commands %{
 
   define-command pi-resume -docstring 'Resume a different session' %{
     evaluate-commands %sh{
-      session_dir="$HOME/.pi/sessions"
+      # PI stores sessions in ~/.pi/agent/sessions/<cwd-encoded>/
+      cwd_encoded=$(pwd | sed 's|/|-|g; s|^-||')
+      session_dir="$HOME/.pi/agent/sessions/-${cwd_encoded}-"
+      if [ ! -d "$session_dir" ]; then
+        # Try global sessions dir as fallback
+        session_dir="$HOME/.pi/agent/sessions"
+      fi
       if [ ! -d "$session_dir" ]; then
         printf "echo 'no sessions found'\n"
         exit
@@ -341,7 +347,7 @@ define-command -hidden pi-define-commands %{
       items=""
       for f in "$session_dir"/*.jsonl; do
         [ -f "$f" ] || continue
-        name=$(basename "$f" .jsonl)
+        name=$(basename "$f" .jsonl | cut -c1-30)
         escaped_f=$(printf '%s' "$f" | sed "s/'/''/g")
         items="$items '$name' 'nop %%sh{ kak-pi msg switch-session --client \"\$kak_client\" --session-path \"$escaped_f\" | kak-pi send --session \"\$kak_session\" --stdin & }'"
       done

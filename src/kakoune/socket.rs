@@ -72,6 +72,10 @@ pub enum KakMessage {
     GetStats {
         client: String,
     },
+    #[serde(rename = "get-session-info")]
+    GetSessionInfo {
+        client: String,
+    },
     Shutdown {
         client: String,
     },

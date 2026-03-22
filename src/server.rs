@@ -180,6 +180,7 @@ pub struct Server {
     pub auto_compaction: bool,
     pub auto_retry: bool,
     pub last_prompt_was_slash: bool, // track if last prompt was a / command
+    pub show_session_info: bool,     // show info popup on next get_session_stats response
     pub fifo_writer: Option<std::fs::File>,
     pub fifo_path: std::path::PathBuf,
 }
@@ -209,6 +210,7 @@ impl Server {
             auto_compaction: false,
             auto_retry: true,
             last_prompt_was_slash: false,
+            show_session_info: false,
             fifo_writer: None,
             fifo_path,
         }
@@ -813,18 +815,21 @@ impl Server {
                                     let _ = kak.send(&kak.build_set_option("pi_context", &ctx_val));
                                 }
 
-                                // Show info popup with session details
-                                let session_file = d.get("sessionFile").and_then(|s| s.as_str()).unwrap_or("in-memory");
-                                let session_id = d.get("sessionId").and_then(|s| s.as_str()).unwrap_or("unknown");
-                                let total_msgs = d.get("totalMessages").and_then(|t| t.as_u64()).unwrap_or(0);
-                                let user_msgs = d.get("userMessages").and_then(|t| t.as_u64()).unwrap_or(0);
-                                let asst_msgs = d.get("assistantMessages").and_then(|t| t.as_u64()).unwrap_or(0);
-                                let tool_calls = d.get("toolCalls").and_then(|t| t.as_u64()).unwrap_or(0);
-                                let info_text = format!(
-                                    "Session: {session_id}\nFile: {session_file}\nMessages: {total_msgs} (up:{user_msgs} down:{asst_msgs})\nTools: {tool_calls}\nTokens: up:{} down:{} cache:{}\nCost: ${cost:.3}",
-                                    fmt_k(input), fmt_k(output), fmt_k(cache_read)
-                                );
-                                let _ = kak.send(&kak.build_info(&self.client_name, "PI Session", &info_text));
+                                // Only show info popup when explicitly requested via pi-session
+                                if self.show_session_info {
+                                    self.show_session_info = false;
+                                    let session_file = d.get("sessionFile").and_then(|s| s.as_str()).unwrap_or("in-memory");
+                                    let session_id = d.get("sessionId").and_then(|s| s.as_str()).unwrap_or("unknown");
+                                    let total_msgs = d.get("totalMessages").and_then(|t| t.as_u64()).unwrap_or(0);
+                                    let user_msgs = d.get("userMessages").and_then(|t| t.as_u64()).unwrap_or(0);
+                                    let asst_msgs = d.get("assistantMessages").and_then(|t| t.as_u64()).unwrap_or(0);
+                                    let tool_calls = d.get("toolCalls").and_then(|t| t.as_u64()).unwrap_or(0);
+                                    let info_text = format!(
+                                        "Session: {session_id}\nFile: {session_file}\nMessages: {total_msgs} (up:{user_msgs} down:{asst_msgs})\nTools: {tool_calls}\nTokens: up:{} down:{} cache:{}\nCost: ${cost:.3}",
+                                        fmt_k(input), fmt_k(output), fmt_k(cache_read)
+                                    );
+                                    let _ = kak.send(&kak.build_info(&self.client_name, "PI Session", &info_text));
+                                }
                             }
                         }
                         "set_thinking_level" => {
@@ -887,9 +892,15 @@ impl Server {
                             }
                         }
                         "fork" => {
-                            self.reset_fifo(kak);
-                            if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
-                                let _ = pi.write_command(&json);
+                            let cancelled = data.as_ref()
+                                .and_then(|d| d.get("cancelled"))
+                                .and_then(|c| c.as_bool())
+                                .unwrap_or(false);
+                            if !cancelled {
+                                self.reset_fifo(kak);
+                                if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
+                                    let _ = pi.write_command(&json);
+                                }
                             }
                         }
                         "get_available_models" => {
@@ -1184,6 +1195,12 @@ impl Server {
                 let _ = kak.send(&kak.build_set_option("pi_status", status));
             }
             KakMessage::GetStats { .. } => {
+                if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
+                    let _ = pi.write_command(&json);
+                }
+            }
+            KakMessage::GetSessionInfo { .. } => {
+                self.show_session_info = true;
                 if let Ok(json) = serde_json::to_string(&PiCommand::GetSessionStats) {
                     let _ = pi.write_command(&json);
                 }
