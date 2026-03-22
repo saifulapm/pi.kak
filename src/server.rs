@@ -1355,10 +1355,16 @@ impl Server {
                 let cmd = kak.build_prompt(client, &prompt, &on_accept);
                 let _ = kak.send(&cmd);
             }
-            UiMethod::Input { title, .. } => {
+            UiMethod::Input { title, placeholder, .. } => {
                 let on_accept = format!("pi-ui-respond {id} %val{{text}}");
-                let cmd = kak.build_prompt(client, title, &on_accept);
-                let _ = kak.send(&cmd);
+                let prompt_label = format!("{title}: ");
+                if let Some(init) = placeholder {
+                    let cmd = kak.build_prompt_with_init(client, &prompt_label, &init, &on_accept);
+                    let _ = kak.send(&cmd);
+                } else {
+                    let cmd = kak.build_prompt(client, &prompt_label, &on_accept);
+                    let _ = kak.send(&cmd);
+                }
             }
             UiMethod::Notify { message, .. } => {
                 let cmd = kak.build_info(client, "PI", message);

@@ -127,6 +127,17 @@ impl KakSession {
         )
     }
 
+    /// Build a prompt command with initial content for a specific client.
+    pub fn build_prompt_with_init(&self, client: &str, prompt_text: &str, init: &str, on_accept: &str) -> String {
+        let escaped_client = kak_escape(client);
+        let escaped_prompt = kak_escape(prompt_text);
+        let escaped_init = kak_escape(init);
+        let escaped_on_accept = kak_escape(on_accept);
+        format!(
+            "evaluate-commands -no-hooks -client {escaped_client} %{{ prompt -init {escaped_init} {escaped_prompt} {escaped_on_accept} }}"
+        )
+    }
+
     /// Build a command to set a Kakoune register.
     pub fn build_set_register(&self, reg: &str, content: &str) -> String {
         let escaped_content = kak_escape(content);
