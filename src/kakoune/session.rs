@@ -140,12 +140,15 @@ impl KakSession {
 
     /// Build commands to create/update a scratch buffer with content.
     /// Creates the buffer if it doesn't exist, replaces content if it does.
-    pub fn build_scratch_buffer_update(&self, buffer: &str, content: &str) -> String {
+    /// Needs a client to create scratch buffers (edit -scratch requires client context).
+    pub fn build_scratch_buffer_update(&self, client: &str, buffer: &str, content: &str) -> String {
+        let escaped_client = kak_escape(client);
         let escaped_buffer = kak_escape(buffer);
         let escaped_content = kak_escape(content);
-        // Use execute-keys '%R' to select all and replace with register content
+        // 1. Create buffer if needed (save current buffer, create scratch, switch back)
+        // 2. Update content via -buffer context (no client needed)
         format!(
-            "try %{{ buffer {escaped_buffer} }} catch %{{ edit -scratch {escaped_buffer} }}; evaluate-commands -no-hooks -buffer {escaped_buffer} %{{ set-register dquote {escaped_content}; execute-keys '%R' }}"
+            "evaluate-commands -client {escaped_client} -save-regs b %{{ set-register b %val{{bufname}}; edit -scratch {escaped_buffer}; buffer %reg{{b}} }}; evaluate-commands -no-hooks -buffer {escaped_buffer} %{{ set-register dquote {escaped_content}; execute-keys '%R' }}"
         )
     }
 
