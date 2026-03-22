@@ -902,12 +902,10 @@ impl Server {
                             }
                         }
                         "fork" => {
-                            eprintln!("kak-pi: fork response data={data:?}");
                             let cancelled = data.as_ref()
                                 .and_then(|d| d.get("cancelled"))
                                 .and_then(|c| c.as_bool())
                                 .unwrap_or(false);
-                            eprintln!("kak-pi: fork cancelled={cancelled}");
                             if !cancelled {
                                 self.reset_fifo(kak);
                                 if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
@@ -1002,7 +1000,12 @@ impl Server {
                                             } else {
                                                 truncated
                                             };
-                                            let cmd = format!("pi-select-fork {entry_id}");
+                                            // Store entry_id and text in kak options, show prompt
+                                            let escaped_id = crate::kakoune::session::kak_escape(entry_id);
+                                            let escaped_text = crate::kakoune::session::kak_escape(text);
+                                            let cmd = format!(
+                                                "set-option global pi_fork_entry_id {escaped_id}; prompt -init {escaped_text} 'Fork: ' %{{ pi-select-fork }}"
+                                            );
                                             Some((label, cmd))
                                         })
                                         .collect();

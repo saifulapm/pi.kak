@@ -10,6 +10,7 @@ declare-option -hidden str pi_tokens ""
 declare-option -hidden str pi_context ""
 declare-option -hidden str pi_provider ""
 declare-option -hidden str pi_editor_prefill ""
+declare-option -hidden str pi_fork_entry_id ""
 
 # ---------------------------------------------------------------------------
 # Faces for *pi* buffer labels
@@ -428,9 +429,16 @@ S  refresh stats x  stop          ?  this help"
     }
   }
 
-  define-command -hidden pi-select-fork -params 1 %{
+  define-command -hidden pi-select-fork %{
     nop %sh{
-      kak-pi msg fork-msg --client "$kak_client" --entry-id "$1" \
+      # Fork at the selected entry point
+      kak-pi msg fork-msg --client "$kak_client" --entry-id "$kak_opt_pi_fork_entry_id" \
+        | kak-pi send --session "$kak_session" --stdin &
+      # Send the (potentially edited) text as a new prompt
+      kak-pi msg prompt --client "$kak_client" --message "$kak_text" \
+        --file "$kak_buffile" --selection "$kak_selection" \
+        --line "$kak_cursor_line" --col "$kak_cursor_column" \
+        --language "$kak_opt_filetype" \
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
