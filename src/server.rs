@@ -1011,8 +1011,7 @@ impl Server {
                                         let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("");
                                         match role {
                                             "user" => {
-                                                // Extract text from content array or direct content string
-                                                let text = msg.get("content")
+                                                let raw = msg.get("content")
                                                     .and_then(|c| {
                                                         if let Some(s) = c.as_str() {
                                                             Some(s.to_string())
@@ -1028,6 +1027,15 @@ impl Server {
                                                         } else { None }
                                                     })
                                                     .unwrap_or_default();
+                                                // Strip prepended context (File:/Language:/Selected code:)
+                                                // The actual user message is after the last \n\n
+                                                let text = if raw.starts_with("File:") || raw.starts_with("Language:") || raw.starts_with("Selected code:") {
+                                                    raw.rsplit_once("\n\n")
+                                                        .map(|(_, msg)| msg.to_string())
+                                                        .unwrap_or(raw)
+                                                } else {
+                                                    raw
+                                                };
                                                 if !text.is_empty() {
                                                     let section = renderer.format_user_section(&text);
                                                     write_to_fifo(&mut self.fifo_writer, &section);
