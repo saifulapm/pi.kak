@@ -525,12 +525,15 @@ define-command -hidden pi-navigate %{
     # Match: *`$ command`*
     bash_cmd=$(printf '%s' "$line" | sed -n 's/^\*`\$ \(.*\)`\*.*$/\1/p')
     if [ -n "$bash_cmd" ]; then
-      # Look for expand file for this line
-      tmpdir="${TMPDIR:-/tmp}"
-      expand_file="$tmpdir/kak-pi/$kak_session/expand/$kak_cursor_line"
-      if [ -f "$expand_file" ]; then
-        printf "edit -scratch '*pi-expand*'\n"
-        printf "execute-keys '%%d|cat %s<ret>'\n" "$expand_file"
+      # Execute the command and show output in info
+      output=$(eval "$bash_cmd" 2>&1 | head -50)
+      if [ -n "$output" ]; then
+        # Escape for kakoune single quotes
+        escaped_output=$(printf '%s' "$output" | sed "s/'/''/g")
+        escaped_cmd=$(printf '%s' "$bash_cmd" | sed "s/'/''/g")
+        printf "info -title '$ %s' '%s'\n" "$escaped_cmd" "$escaped_output"
+      else
+        printf "echo 'no output'\n"
       fi
       exit
     fi
