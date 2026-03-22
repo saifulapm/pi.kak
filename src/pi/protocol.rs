@@ -310,8 +310,8 @@ pub enum UiMethod {
         widget_key: String,
         #[serde(rename = "widgetLines", default)]
         widget_lines: Option<Vec<String>>,
-        #[serde(rename = "widgetPlacement")]
-        widget_placement: String,
+        #[serde(rename = "widgetPlacement", default)]
+        widget_placement: Option<String>,
     },
     #[serde(other)]
     Unknown,
