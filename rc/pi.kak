@@ -536,7 +536,7 @@ define-command -hidden pi-navigate %{
     fi
 
     # Match: *edited `path`* or *created `path`*
-    path=$(printf '%s' "$line" | sed -n 's/^\*\(edited\|created\) `\(.*\)`\*$/\2/p')
+    path=$(printf '%s' "$line" | sed -n 's/^\*\(edited\|created\) `\(.*\)`\*.*$/\2/p')
     if [ -n "$path" ]; then
       case "$path" in
         "~"*) path="$HOME${path#\~}" ;;
