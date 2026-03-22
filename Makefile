@@ -4,8 +4,6 @@ PREFIX ?= $(HOME)/.local
 
 build:
 	cargo build --release
-	# macOS code signing for local builds
-	codesign --force --sign - target/release/kak-pi 2>/dev/null || true
 
 install: build
 	install -d $(PREFIX)/bin
