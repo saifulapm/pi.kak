@@ -348,11 +348,15 @@ define-command -hidden pi-define-commands %{
       items=""
       for f in $(ls -t "$session_dir"/*.jsonl 2>/dev/null); do
         [ -f "$f" ] || continue
-        # Extract date from filename: 2026-03-22T08-45-04-497Z_uuid.jsonl → 2026-03-22 08:45
-        raw=$(basename "$f" .jsonl)
-        date_part=$(printf '%s' "$raw" | sed 's/T/ /; s/-\([0-9][0-9]\)-\([0-9][0-9]\)-[0-9]*Z_.*/:\1:\2/; s/_.*$//')
+        # Extract first user message as label (like PI interactive)
+        raw_msg=$(grep -m1 '"role":"user"' "$f" 2>/dev/null | sed 's/.*"text":"\([^"]*\)".*/\1/')
+        # Strip context prefix (File:/Selected code: before last \n\n)
+        label=$(printf '%s' "$raw_msg" | sed 's/.*\\n\\n//' | head -c 60)
+        [ -z "$label" ] && label="(empty session)"
+        # Escape single quotes for kakoune
+        label=$(printf '%s' "$label" | sed "s/'/''/g")
         escaped_f=$(printf '%s' "$f" | sed "s/'/''/g")
-        items="$items '$date_part' 'nop %sh{ kak-pi msg switch-session --client \"\$kak_client\" --session-path \"$escaped_f\" | kak-pi send --session \"\$kak_session\" --stdin & }'"
+        items="$items '$label' 'nop %sh{ kak-pi msg switch-session --client \"\$kak_client\" --session-path \"$escaped_f\" | kak-pi send --session \"\$kak_session\" --stdin & }'"
       done
       if [ -z "$items" ]; then
         printf "echo 'no sessions found'\n"
