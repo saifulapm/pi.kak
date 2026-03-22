@@ -145,9 +145,17 @@ define-command pi-open -docstring 'Open *pi* buffer' %{
   try %{ buffer '*pi*' } catch %{ pi-ensure-running; try %{ buffer '*pi*' } catch %{ echo 'no *pi* buffer yet' } }
 }
 
-define-command pi-ask -docstring 'Prompt for a message and send to PI' %{
+define-command pi-ask -docstring 'Prompt for a message and send to PI (Esc with text → compose)' %{
   pi-ensure-running
-  prompt "PI: " %{
+  prompt -on-abort %{
+    evaluate-commands %sh{
+      # If user had text when they pressed Esc, open compose with it
+      if [ -n "$kak_text" ]; then
+        escaped=$(printf '%s' "$kak_text" | sed "s/'/''/g")
+        printf "pi-compose-with '%s'\n" "$escaped"
+      fi
+    }
+  } "PI: " %{
     nop %sh{
       kak-pi msg prompt --client "$kak_client" --message "$kak_text" \
         --file "$kak_buffile" --selection "$kak_selection" \
@@ -156,6 +164,14 @@ define-command pi-ask -docstring 'Prompt for a message and send to PI' %{
         | kak-pi send --session "$kak_session" --stdin &
     }
   }
+}
+
+define-command -hidden pi-compose-with -params 1 %{
+  edit -scratch *pi-input*
+  execute-keys "i%arg{1}<esc>"
+  map buffer normal <ret> ': pi-send-compose<ret>'
+  alias buffer w pi-send-compose
+  alias buffer wq pi-send-compose
 }
 
 define-command pi-compose -docstring 'Open scratch buffer for multi-line PI input' %{
