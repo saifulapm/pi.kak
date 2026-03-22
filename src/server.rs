@@ -1002,11 +1002,11 @@ impl Server {
                                             } else {
                                                 truncated
                                             };
-                                            // Store entry_id and text in kak options, show prompt
-                                            let escaped_id = crate::kakoune::session::kak_escape(entry_id);
-                                            let escaped_text = crate::kakoune::session::kak_escape(text);
+                                            // Send fork with entry_id and message text directly
+                                            let escaped_id = entry_id.replace('\'', "''");
+                                            let escaped_text = text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ");
                                             let cmd = format!(
-                                                "set-option global pi_fork_entry_id {escaped_id}; prompt -init {escaped_text} 'Fork: ' %{{ pi-select-fork }}"
+                                                "nop %sh{{ printf '{{\"type\":\"fork\",\"client\":\"%s\",\"entry_id\":\"{escaped_id}\",\"message\":\"{escaped_text}\"}}' \"$kak_client\" | kak-pi send --session \"$kak_session\" --stdin & }}"
                                             );
                                             Some((label, cmd))
                                         })
@@ -1088,18 +1088,16 @@ impl Server {
                                     }
                                 }
                             }
-                            // Send pending fork prompt after replaying conversation
+                            // After replaying, show prompt for pending fork message
                             if let Some(fork_msg) = self.pending_fork_prompt.take() {
-                                let user_section = renderer.format_user_section(&fork_msg);
-                                write_to_fifo(&mut self.fifo_writer, &user_section);
-                                let pi_cmd = PiCommand::Prompt {
-                                    id: None,
-                                    message: fork_msg,
-                                    streaming_behavior: None,
-                                };
-                                if let Ok(json) = serde_json::to_string(&pi_cmd) {
-                                    let _ = pi.write_command(&json);
-                                }
+                                let escaped_msg = crate::kakoune::session::kak_escape(&fork_msg);
+                                let on_accept = "pi-select-fork";
+                                let escaped_on_accept = crate::kakoune::session::kak_escape(on_accept);
+                                let escaped_client = crate::kakoune::session::kak_escape(&self.client_name);
+                                let prompt_cmd = format!(
+                                    "evaluate-commands -client {escaped_client} %{{ prompt -init {escaped_msg} 'Fork: ' {escaped_on_accept} }}"
+                                );
+                                let _ = kak.send(&prompt_cmd);
                             }
                         }
                         "compact" => {
