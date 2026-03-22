@@ -144,11 +144,6 @@ impl KakSession {
         format!("evaluate-commands -no-hooks %{{ set-register {reg} {escaped_content} }}")
     }
 
-    /// Build a command to set the terminal title via escape sequence.
-    pub fn build_terminal_title(&self, title: &str) -> String {
-        let escaped = title.replace('\\', "\\\\").replace('\'', "");
-        format!("evaluate-commands -no-hooks %{{ nop %sh{{ printf '\\033]2;{escaped}\\a' }} }}")
-    }
 }
 
 #[cfg(test)]
@@ -211,11 +206,4 @@ mod tests {
         assert!(cmd.contains("-no-hooks"));
     }
 
-    #[test]
-    fn test_terminal_title_command() {
-        let session = KakSession::new("test-session");
-        let cmd = session.build_terminal_title("PI - my session");
-        assert!(cmd.contains("033]2;"));
-        assert!(cmd.contains("PI - my session"));
-    }
 }

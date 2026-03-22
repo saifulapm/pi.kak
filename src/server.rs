@@ -1398,19 +1398,12 @@ impl Server {
                 );
                 let _ = kak.send(&map_cmd);
             }
-            UiMethod::SetWidget { widget_key, widget_lines, widget_placement: _ } => {
-                match widget_lines {
-                    Some(ref lines) if !lines.is_empty() => {
-                        let content = lines.join("\n");
-                        let _ = kak.send(&kak.build_info(client, &widget_key, &content));
-                    }
-                    _ => {
-                        // Dismiss widget — info auto-dismisses on next action, nothing to do
-                    }
-                }
+            UiMethod::SetWidget { .. } => {
+                // Kakoune info is too ephemeral for widgets — no good equivalent.
+                // Silently ignore.
             }
-            UiMethod::SetTitle { title } => {
-                let _ = kak.send(&kak.build_terminal_title(&title));
+            UiMethod::SetTitle { .. } => {
+                // Not useful in Kakoune — editor has its own title.
             }
             UiMethod::SetEditorText { text } => {
                 let _ = kak.send(&kak.build_set_option("pi_editor_prefill", &text));
