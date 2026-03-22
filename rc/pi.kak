@@ -162,6 +162,7 @@ define-command -hidden pi-define-commands %{
       kak-pi msg simple --type abort --client "$kak_client" \
         | kak-pi send --session "$kak_session" --stdin &
     }
+    echo 'aborted'
   }
 
   define-command pi-explain -docstring 'Ask PI to explain selected code' %{

@@ -1021,6 +1021,9 @@ impl Server {
             PiEvent::ExtensionUiRequest(req) => {
                 Self::handle_ui_request(&req.id, &req.method, kak, &self.client_name, pi);
             }
+            PiEvent::ExtensionError => {
+                let _ = kak.send(&kak.build_info(&self.client_name, "PI", "extension error occurred"));
+            }
             _ => {}
         }
     }
