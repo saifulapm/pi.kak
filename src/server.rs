@@ -621,14 +621,24 @@ impl Server {
                     *in_bash_tool = false;
                     pending_bash.clear();
                     debounce.reset();
-                } else if tool_name == "edit" || tool_name == "write" {
-                    // Show file edit/write operations
-                    let path = result
-                        .as_ref()
-                        .and_then(|r| r.get("path").or_else(|| r.get("filePath")))
+                } else if tool_name == "edit" || tool_name == "Edit" {
+                    // Path is in args (from ToolExecutionStart), not in result
+                    let args = saved_args.as_ref();
+                    let path = args
+                        .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
                         .and_then(|p| p.as_str())
+                        .or_else(|| result.as_ref().and_then(|r| r.get("path")).and_then(|p| p.as_str()))
                         .unwrap_or("unknown");
                     let line = renderer.format_file_edit(path);
+                    write_to_fifo(&mut self.fifo_writer, &line);
+                } else if tool_name == "write" || tool_name == "Write" || tool_name == "create" || tool_name == "Create" {
+                    let args = saved_args.as_ref();
+                    let path = args
+                        .and_then(|a| a.get("file_path").or_else(|| a.get("filePath")).or_else(|| a.get("path")))
+                        .and_then(|p| p.as_str())
+                        .or_else(|| result.as_ref().and_then(|r| r.get("path")).and_then(|p| p.as_str()))
+                        .unwrap_or("unknown");
+                    let line = renderer.format_new_file(path);
                     write_to_fifo(&mut self.fifo_writer, &line);
                     // Auto-reload buffer
                     let reload_cmd = kak.build_reload_buffer(path);
