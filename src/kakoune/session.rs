@@ -145,10 +145,11 @@ impl KakSession {
         let escaped_client = kak_escape(client);
         let escaped_buffer = kak_escape(buffer);
         let escaped_content = kak_escape(content);
-        // 1. Create buffer if needed (save current buffer, create scratch, switch back)
-        // 2. Update content via -buffer context (no client needed)
+        // 1. Ensure buffer exists: try to access it, if missing create it
+        //    (edit -scratch needs client context; ga switches back to prev buffer)
+        // 2. Update content via -buffer context (session-level, no client needed)
         format!(
-            "evaluate-commands -client {escaped_client} -save-regs b %{{ set-register b %val{{bufname}}; edit -scratch {escaped_buffer}; buffer %reg{{b}} }}; evaluate-commands -no-hooks -buffer {escaped_buffer} %{{ set-register dquote {escaped_content}; execute-keys '%R' }}"
+            "evaluate-commands -try-client {escaped_client} %{{ try %{{ evaluate-commands -buffer {escaped_buffer} nop }} catch %{{ edit -scratch {escaped_buffer}; execute-keys ga }} }}\nevaluate-commands -no-hooks -buffer {escaped_buffer} %{{ set-register dquote {escaped_content}; execute-keys '%R' }}"
         )
     }
 

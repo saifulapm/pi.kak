@@ -1404,6 +1404,7 @@ impl Server {
                     Some(ref lines) if !lines.is_empty() => {
                         let content = lines.join("\n");
                         let cmd = kak.build_scratch_buffer_update(client, &buffer_name, &content);
+                        eprintln!("kak-pi: SetWidget sending: {cmd}");
                         let _ = kak.send(&cmd);
                     }
                     _ => {
