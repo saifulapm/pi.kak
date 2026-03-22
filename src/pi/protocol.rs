@@ -104,6 +104,8 @@ pub enum PiCommand {
     },
     #[serde(rename = "get_commands")]
     GetCommands,
+    #[serde(rename = "get_messages")]
+    GetMessages,
 }
 
 // ---------------------------------------------------------------------------

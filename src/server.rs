@@ -886,9 +886,19 @@ impl Server {
                             }
                         }
                         "switch_session" => {
-                            self.reset_fifo(kak);
-                            if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
-                                let _ = pi.write_command(&json);
+                            let cancelled = data.as_ref()
+                                .and_then(|d| d.get("cancelled"))
+                                .and_then(|c| c.as_bool())
+                                .unwrap_or(false);
+                            if !cancelled {
+                                self.reset_fifo(kak);
+                                if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
+                                    let _ = pi.write_command(&json);
+                                }
+                                // Request messages to replay conversation in buffer
+                                if let Ok(json) = serde_json::to_string(&PiCommand::GetMessages) {
+                                    let _ = pi.write_command(&json);
+                                }
                             }
                         }
                         "fork" => {
@@ -899,6 +909,10 @@ impl Server {
                             if !cancelled {
                                 self.reset_fifo(kak);
                                 if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
+                                    let _ = pi.write_command(&json);
+                                }
+                                // Replay conversation in buffer
+                                if let Ok(json) = serde_json::to_string(&PiCommand::GetMessages) {
                                     let _ = pi.write_command(&json);
                                 }
                             }
@@ -985,6 +999,66 @@ impl Server {
                                     if !menu_options.is_empty() {
                                         let cmd = kak.build_menu(&self.client_name, &menu_options);
                                         let _ = kak.send(&cmd);
+                                    }
+                                }
+                            }
+                        }
+                        "get_messages" => {
+                            // Replay conversation history into FIFO buffer
+                            if let Some(d) = data.as_ref() {
+                                if let Some(messages) = d.get("messages").and_then(|m| m.as_array()) {
+                                    for msg in messages {
+                                        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("");
+                                        match role {
+                                            "user" => {
+                                                // Extract text from content array or direct content string
+                                                let text = msg.get("content")
+                                                    .and_then(|c| {
+                                                        if let Some(s) = c.as_str() {
+                                                            Some(s.to_string())
+                                                        } else if let Some(arr) = c.as_array() {
+                                                            Some(arr.iter()
+                                                                .filter_map(|item| {
+                                                                    if item.get("type").and_then(|t| t.as_str()) == Some("text") {
+                                                                        item.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())
+                                                                    } else { None }
+                                                                })
+                                                                .collect::<Vec<_>>()
+                                                                .join(""))
+                                                        } else { None }
+                                                    })
+                                                    .unwrap_or_default();
+                                                if !text.is_empty() {
+                                                    let section = renderer.format_user_section(&text);
+                                                    write_to_fifo(&mut self.fifo_writer, &section);
+                                                }
+                                            }
+                                            "assistant" => {
+                                                let text = msg.get("content")
+                                                    .and_then(|c| {
+                                                        if let Some(s) = c.as_str() {
+                                                            Some(s.to_string())
+                                                        } else if let Some(arr) = c.as_array() {
+                                                            Some(arr.iter()
+                                                                .filter_map(|item| {
+                                                                    if item.get("type").and_then(|t| t.as_str()) == Some("text") {
+                                                                        item.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())
+                                                                    } else { None }
+                                                                })
+                                                                .collect::<Vec<_>>()
+                                                                .join(""))
+                                                        } else { None }
+                                                    })
+                                                    .unwrap_or_default();
+                                                if !text.is_empty() {
+                                                    let header = renderer.format_pi_header();
+                                                    write_to_fifo(&mut self.fifo_writer, &header);
+                                                    write_to_fifo(&mut self.fifo_writer, &text);
+                                                    write_to_fifo(&mut self.fifo_writer, "\n\n");
+                                                }
+                                            }
+                                            _ => {}
+                                        }
                                     }
                                 }
                             }
