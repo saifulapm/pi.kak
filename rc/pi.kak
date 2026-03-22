@@ -349,11 +349,14 @@ define-command -hidden pi-define-commands %{
       items=""
       for f in $(ls -t "$session_dir"/*.jsonl 2>/dev/null); do
         [ -f "$f" ] || continue
-        # Extract first user message as label (like PI interactive)
+        # Extract date from filename
+        raw_name=$(basename "$f" .jsonl)
+        date_part=$(printf '%s' "$raw_name" | sed 's/T/ /; s/-\([0-9][0-9]\)-\([0-9][0-9]\)-[0-9]*Z_.*/:\1/; s/_.*$//')
+        # Extract first user message
         raw_msg=$(grep -m1 '"role":"user"' "$f" 2>/dev/null | sed 's/.*"text":"\([^"]*\)".*/\1/')
-        # Strip context prefix (File:/Selected code: before last \n\n)
-        label=$(printf '%s' "$raw_msg" | sed 's/.*\\n\\n//' | head -c 60)
-        [ -z "$label" ] && label="(empty session)"
+        msg=$(printf '%s' "$raw_msg" | sed 's/.*\\n\\n//' | head -c 45)
+        [ -z "$msg" ] && msg="(empty)"
+        label="${date_part} | ${msg}"
         # Escape single quotes for kakoune
         label=$(printf '%s' "$label" | sed "s/'/''/g")
         escaped_f=$(printf '%s' "$f" | sed "s/'/''/g")
