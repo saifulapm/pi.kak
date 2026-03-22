@@ -37,6 +37,7 @@ hook -group pi global BufCreate \*pi\* %{
 # Inline highlights on top of markdown — applied per window
 hook -group pi global WinDisplay \*pi\* %{
     add-highlighter -override window/pi-you-label   regex '^\*\*You:\*\*' 0:PiYouLabel
+    add-highlighter -override window/pi-slash-cmd   regex '^\*\*You:\*\* (/\S+)' 1:PiToolLabel
     add-highlighter -override window/pi-pi-label    regex '^\*\*PI:\*\*' 0:PiPiLabel
     add-highlighter -override window/pi-bash-label  regex '\*`\$ [^`]*`\*' 0:PiToolLabel
     add-highlighter -override window/pi-read-label  regex '\*`read [^`]*`\*' 0:PiToolLabel
