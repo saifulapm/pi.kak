@@ -29,13 +29,14 @@ impl PiProcess {
         })
     }
 
-    /// Spawns `pi --mode rpc --no-session`, routing stderr to log_file or null.
+    /// Spawns `pi --mode rpc`, routing stderr to log_file or null.
+    /// Sessions are saved to disk (~/.pi/sessions/) for export, resume, and fork.
     pub fn spawn_pi(cwd: &str, log_file: Option<std::fs::File>) -> io::Result<Self> {
         let stderr = match log_file {
             Some(f) => Stdio::from(f),
             None => Stdio::null(),
         };
-        Self::spawn("pi", &["--mode", "rpc", "--no-session"], cwd, stderr)
+        Self::spawn("pi", &["--mode", "rpc"], cwd, stderr)
     }
 
     /// Writes a JSON line to stdin, appending a newline and flushing.
