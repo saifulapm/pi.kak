@@ -1403,18 +1403,14 @@ impl Server {
                 let escaped_buffer = crate::kakoune::session::kak_escape(&buffer_name);
                 match widget_lines {
                     Some(ref lines) if !lines.is_empty() => {
-                        // Step 1: ensure buffer exists (needs client context)
                         let escaped_client = crate::kakoune::session::kak_escape(client);
-                        let create_cmd = format!(
-                            "evaluate-commands -try-client {escaped_client} %{{ try %{{ evaluate-commands -buffer {escaped_buffer} nop }} catch %{{ edit -scratch {escaped_buffer}; execute-keys ga }} }}"
-                        );
-                        let _ = kak.send(&create_cmd);
-                        // Step 2: update content (separate kak -p, buffer-level, no client)
                         let escaped_content = crate::kakoune::session::kak_escape(&lines.join("\n"));
-                        let update_cmd = format!(
-                            "evaluate-commands -no-hooks -buffer {escaped_buffer} %{{ set-register dquote {escaped_content}; execute-keys '%R' }}"
+                        // Single kak -p call: create buffer + update content
+                        // Uses ; to sequence commands in one batch
+                        let cmd = format!(
+                            "evaluate-commands -try-client {escaped_client} %{{ try %{{ evaluate-commands -buffer {escaped_buffer} nop }} catch %{{ edit -scratch {escaped_buffer}; execute-keys ga }} }}; evaluate-commands -no-hooks -buffer {escaped_buffer} %{{ set-register dquote {escaped_content}; execute-keys '%R' }}"
                         );
-                        let _ = kak.send(&update_cmd);
+                        let _ = kak.send(&cmd);
                     }
                     _ => {
                         let cmd = kak.build_delete_buffer(&buffer_name);
