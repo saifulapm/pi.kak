@@ -1,0 +1,17 @@
+[package]
+name = "kak-acp"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "ACP (Agent Client Protocol) integration for Kakoune"
+
+[dependencies]
+mio = { version = "1", features = ["net", "os-poll", "os-ext"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+uuid = { version = "1", features = ["v4"] }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
