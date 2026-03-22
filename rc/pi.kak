@@ -504,7 +504,8 @@ define-command -hidden pi-navigate %{
       line="$kak_reg_l"
 
     # Match: *`read path`* or *`read path:start-end`*
-    read_path=$(printf '%s' "$line" | sed -n 's/^\*`read \(.*\)`\*.*$/\1/p')
+    # No ^ anchor — line may start with **PI:** prefix
+    read_path=$(printf '%s' "$line" | sed -n 's/.*\*`read \(.*\)`\*.*/\1/p')
     if [ -n "$read_path" ]; then
       file=$(printf '%s' "$read_path" | sed 's/:[0-9-]*$//')
       start_line=$(printf '%s' "$read_path" | sed -n 's/.*:\([0-9]*\).*/\1/p')
@@ -523,7 +524,7 @@ define-command -hidden pi-navigate %{
     fi
 
     # Match: *`$ command`*
-    bash_cmd=$(printf '%s' "$line" | sed -n 's/^\*`\$ \(.*\)`\*.*$/\1/p')
+    bash_cmd=$(printf '%s' "$line" | sed -n 's/.*\*`\$ \(.*\)`\*.*/\1/p')
     if [ -n "$bash_cmd" ]; then
       # Execute the command and show output in info
       output=$(eval "$bash_cmd" 2>&1 | head -50)
@@ -540,7 +541,7 @@ define-command -hidden pi-navigate %{
 
     # Match: *edited `path`* or *created `path`*
     # Note: BSD sed doesn't support \| alternation, use two patterns
-    path=$(printf '%s' "$line" | sed -n 's/^\*edited `\(.*\)`\*.*$/\1/p; s/^\*created `\(.*\)`\*.*$/\1/p')
+    path=$(printf '%s' "$line" | sed -n 's/.*\*edited `\(.*\)`\*.*/\1/p; s/.*\*created `\(.*\)`\*.*/\1/p')
     if [ -n "$path" ]; then
       case "$path" in
         "~"*) path="$HOME${path#\~}" ;;
