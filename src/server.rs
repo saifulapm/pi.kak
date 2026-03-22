@@ -902,10 +902,12 @@ impl Server {
                             }
                         }
                         "fork" => {
+                            eprintln!("kak-pi: fork response data={data:?}");
                             let cancelled = data.as_ref()
                                 .and_then(|d| d.get("cancelled"))
                                 .and_then(|c| c.as_bool())
                                 .unwrap_or(false);
+                            eprintln!("kak-pi: fork cancelled={cancelled}");
                             if !cancelled {
                                 self.reset_fifo(kak);
                                 if let Ok(json) = serde_json::to_string(&PiCommand::GetState) {
@@ -915,6 +917,8 @@ impl Server {
                                 if let Ok(json) = serde_json::to_string(&PiCommand::GetMessages) {
                                     let _ = pi.write_command(&json);
                                 }
+                            } else {
+                                let _ = kak.send(&kak.build_info(&self.client_name, "PI", "fork cancelled"));
                             }
                         }
                         "get_available_models" => {
@@ -984,7 +988,13 @@ impl Server {
                                     let menu_options: Vec<(String, String)> = messages.iter()
                                         .filter_map(|m| {
                                             let entry_id = m.get("entryId").and_then(|e| e.as_str())?;
-                                            let text = m.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                                            let raw = m.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                                            // Strip prepended context (File:/Language:/Selected code:)
+                                            let text = if raw.starts_with("File:") || raw.starts_with("Language:") || raw.starts_with("Selected code:") {
+                                                raw.rsplit_once("\n\n").map(|(_, msg)| msg).unwrap_or(raw)
+                                            } else {
+                                                raw
+                                            };
                                             let sanitized: String = text.replace('\n', " ").replace('`', "").replace('\'', "");
                                             let truncated: String = sanitized.chars().take(50).collect();
                                             let label = if sanitized.chars().count() > 50 {
