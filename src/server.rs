@@ -209,6 +209,29 @@ impl DebounceTimer {
     }
 }
 
+/// Mutable state for streaming pi output (text deltas, bash output, tool args).
+struct StreamState {
+    pending_text: String,
+    pending_bash: String,
+    in_bash_tool: bool,
+    bash_cmd_str: String,
+    pending_tool_args: HashMap<String, serde_json::Value>,
+    debounce: DebounceTimer,
+}
+
+impl StreamState {
+    fn new() -> Self {
+        Self {
+            pending_text: String::new(),
+            pending_bash: String::new(),
+            in_bash_tool: false,
+            bash_cmd_str: String::new(),
+            pending_tool_args: HashMap::new(),
+            debounce: DebounceTimer::new(Duration::from_millis(30)),
+        }
+    }
+}
+
 pub struct Server {
     pub session_name: String,
     pub client_name: String,
@@ -216,7 +239,6 @@ pub struct Server {
     pub is_streaming: bool,
     pub running: bool,
     pub show_thinking: bool,
-    pub context_window: u64, // model's context window size in tokens
     pub auto_compaction: bool,
     pub auto_retry: bool,
     pub last_prompt_was_slash: bool, // track if last prompt was a / command
@@ -245,9 +267,6 @@ impl Server {
         if let Some(provider) = model_data.get("provider").and_then(|p| p.as_str()) {
             let _ = kak.send(&kak.build_set_option("pi_provider", provider));
         }
-        if let Some(ctx) = model_data.get("contextWindow").and_then(|c| c.as_u64()) {
-            self.context_window = ctx;
-        }
     }
 
     pub fn new(session_name: String, client_name: String, cwd: String) -> Self {
@@ -260,7 +279,6 @@ impl Server {
             is_streaming: false,
             running: true,
             show_thinking: false,
-            context_window: 0,
             auto_compaction: false,
             auto_retry: true,
             last_prompt_was_slash: false,
@@ -364,15 +382,7 @@ impl Server {
         let mut client_buffers: HashMap<usize, (mio::net::UnixStream, LineBuffer)> = HashMap::new();
         let mut next_client_token: usize = CLIENT_BASE;
 
-        // Pending text buffers
-        let mut pending_text = String::new();
-        let mut pending_bash = String::new();
-        let mut in_bash_tool = false;
-        let mut bash_cmd_str = String::new(); // saved command for deferred header writing
-        let mut pending_tool_args: HashMap<String, serde_json::Value> = HashMap::new();
-
-        // Debounce timer for buffer flushes
-        let mut debounce = DebounceTimer::new(Duration::from_millis(30));
+        let mut stream = StreamState::new();
 
         eprintln!("server running for session={}", self.session_name);
 
@@ -380,7 +390,7 @@ impl Server {
         send_to_pi(&mut pi, &PiCommand::GetState);
 
         while self.running {
-            let timeout = if debounce.is_pending() {
+            let timeout = if stream.debounce.is_pending() {
                 Duration::from_millis(50)
             } else {
                 Duration::from_millis(500)
@@ -440,13 +450,8 @@ impl Server {
                                 &line,
                                 &kak,
                                 &renderer,
-                                &mut pending_text,
-                                &mut pending_bash,
-                                &mut in_bash_tool,
-                                &mut bash_cmd_str,
-                                &mut debounce,
+                                &mut stream,
                                 &mut pi,
-                                &mut pending_tool_args,
                             );
                         }
                     }
@@ -472,7 +477,6 @@ impl Server {
                                     &kak,
                                     &renderer,
                                     &mut client_states,
-                                    &mut pending_text,
                                     &mut pi,
                                 );
                             }
@@ -487,14 +491,14 @@ impl Server {
             }
 
             // Debounced buffer flush — write pending text to FIFO
-            if debounce.should_fire() {
-                if !pending_text.is_empty() {
-                    let text = std::mem::take(&mut pending_text);
+            if stream.debounce.should_fire() {
+                if !stream.pending_text.is_empty() {
+                    let text = std::mem::take(&mut stream.pending_text);
                     write_to_fifo(&mut self.fifo_writer, &text);
                 }
                 // pending_bash is NOT flushed here — only on ToolExecutionEnd
                 // (so we can collapse the full output at the end)
-                debounce.reset();
+                stream.debounce.reset();
             }
 
             // Check for signal-requested shutdown (SIGTERM/SIGINT/SIGHUP)
@@ -525,13 +529,8 @@ impl Server {
         line: &str,
         kak: &KakSession,
         renderer: &Renderer,
-        pending_text: &mut String,
-        pending_bash: &mut String,
-        in_bash_tool: &mut bool,
-        bash_cmd_str: &mut String,
-        debounce: &mut DebounceTimer,
+        stream: &mut StreamState,
         pi: &mut PiProcess,
-        pending_tool_args: &mut HashMap<String, serde_json::Value>,
     ) {
         let event: PiEvent = match serde_json::from_str(line) {
             Ok(e) => e,
@@ -559,11 +558,11 @@ impl Server {
                 let cmd = kak.build_set_option("pi_status", "");
                 let _ = kak.send(&cmd);
                 // Flush pending text
-                if !pending_text.is_empty() {
-                    let text = std::mem::take(pending_text);
+                if !stream.pending_text.is_empty() {
+                    let text = std::mem::take(&mut stream.pending_text);
                     write_to_fifo(&mut self.fifo_writer, &text);
                 }
-                debounce.reset();
+                stream.debounce.reset();
                 write_to_fifo(&mut self.fifo_writer, "\n\n");
                 // Update token/cost stats
                 send_to_pi(pi, &PiCommand::GetSessionStats);
@@ -573,33 +572,33 @@ impl Server {
                 ..
             } => match assistant_message_event {
                 AssistantMessageEvent::TextDelta { delta } => {
-                    pending_text.push_str(&delta);
-                    debounce.trigger();
+                    stream.pending_text.push_str(&delta);
+                    stream.debounce.trigger();
                 }
                 AssistantMessageEvent::ThinkingStart => {
                     if self.show_thinking {
                         // Flush any pending text first
-                        if !pending_text.is_empty() {
-                            let text = std::mem::take(pending_text);
+                        if !stream.pending_text.is_empty() {
+                            let text = std::mem::take(&mut stream.pending_text);
                             write_to_fifo(&mut self.fifo_writer, &text);
-                            debounce.reset();
+                            stream.debounce.reset();
                         }
                         write_to_fifo(&mut self.fifo_writer, "<thinking>\n");
                     }
                 }
                 AssistantMessageEvent::ThinkingDelta { delta } => {
                     if self.show_thinking {
-                        pending_text.push_str(&delta);
-                        debounce.trigger();
+                        stream.pending_text.push_str(&delta);
+                        stream.debounce.trigger();
                     }
                 }
                 AssistantMessageEvent::ThinkingEnd => {
                     if self.show_thinking {
                         // Flush thinking text
-                        if !pending_text.is_empty() {
-                            let text = std::mem::take(pending_text);
+                        if !stream.pending_text.is_empty() {
+                            let text = std::mem::take(&mut stream.pending_text);
                             write_to_fifo(&mut self.fifo_writer, &text);
-                            debounce.reset();
+                            stream.debounce.reset();
                         }
                         write_to_fifo(&mut self.fifo_writer, "\n</thinking>\n");
                     }
@@ -611,18 +610,18 @@ impl Server {
             } => {
                 // Save args for use in ToolExecutionEnd
                 if let Some(a) = &args {
-                    pending_tool_args.insert(tool_call_id.clone(), a.clone());
+                    stream.pending_tool_args.insert(tool_call_id.clone(), a.clone());
                 }
                 if tool_name == "Bash" || tool_name == "bash" {
                     // Flush pending text first
-                    if !pending_text.is_empty() {
-                        let text = std::mem::take(pending_text);
+                    if !stream.pending_text.is_empty() {
+                        let text = std::mem::take(&mut stream.pending_text);
                         write_to_fifo(&mut self.fifo_writer, &text);
-                        debounce.reset();
+                        stream.debounce.reset();
                     }
-                    *in_bash_tool = true;
+                    stream.in_bash_tool = true;
                     // Save command string — header written at ToolExecutionEnd
-                    *bash_cmd_str = args
+                    stream.bash_cmd_str = args
                         .as_ref()
                         .and_then(|a| a.get("command"))
                         .and_then(|c| c.as_str())
@@ -635,14 +634,14 @@ impl Server {
                 partial_result,
                 ..
             } => {
-                if (tool_name == "Bash" || tool_name == "bash") && *in_bash_tool {
+                if (tool_name == "Bash" || tool_name == "bash") && stream.in_bash_tool {
                     if let Some(pr) = partial_result {
                         // partialResult.content is an array: [{"type":"text","text":"..."}]
                         let content = extract_text_content(&pr);
                         if !content.is_empty() {
                             let truncated = renderer.truncate_output(&content, 50_000);
-                            *pending_bash = truncated;
-                            debounce.trigger();
+                            stream.pending_bash = truncated;
+                            stream.debounce.trigger();
                         }
                     }
                 }
@@ -650,19 +649,19 @@ impl Server {
             PiEvent::ToolExecutionEnd {
                 tool_call_id, tool_name, result, is_error, ..
             } => {
-                let saved_args = pending_tool_args.remove(&tool_call_id);
+                let saved_args = stream.pending_tool_args.remove(&tool_call_id);
                 if tool_name == "Bash" || tool_name == "bash" {
                     // Get output: streaming updates or result
-                    let output = if !pending_bash.is_empty() {
-                        std::mem::take(pending_bash)
+                    let output = if !stream.pending_bash.is_empty() {
+                        std::mem::take(&mut stream.pending_bash)
                     } else if let Some(res) = result.as_ref() {
                         extract_text_content(res)
                     } else {
                         String::new()
                     };
                     // Write complete block: header + output + footer
-                    let lang = lang_from_bash_cmd(bash_cmd_str);
-                    let header = renderer.format_bash_start(bash_cmd_str, lang);
+                    let lang = lang_from_bash_cmd(&stream.bash_cmd_str);
+                    let header = renderer.format_bash_start(&stream.bash_cmd_str, lang);
                     write_to_fifo(&mut self.fifo_writer, &header);
                     if output.is_empty() {
                         write_to_fifo(&mut self.fifo_writer, "(no output)\n");
@@ -673,9 +672,9 @@ impl Server {
                     let exit_code = if is_error { 1 } else { 0 };
                     let footer = renderer.format_bash_end(exit_code);
                     write_to_fifo(&mut self.fifo_writer, &footer);
-                    *in_bash_tool = false;
-                    pending_bash.clear();
-                    debounce.reset();
+                    stream.in_bash_tool = false;
+                    stream.pending_bash.clear();
+                    stream.debounce.reset();
                 } else if tool_name == "edit" || tool_name == "Edit" {
                     // Path is in args (from ToolExecutionStart), not in result
                     let raw_path = path_from_args(saved_args.as_ref(), result.as_ref());
@@ -811,16 +810,18 @@ impl Server {
                                     fmt_k(input), fmt_k(output), fmt_k(cache_read));
                                 let _ = kak.send(&kak.build_set_option("pi_tokens", &val));
 
-                                // Context usage percentage
-                                let total = d.get("tokens")
-                                    .and_then(|t| t.get("total"))
-                                    .and_then(|t| t.as_u64())
-                                    .unwrap_or(0);
-                                if self.context_window > 0 {
-                                    let pct = (total as f64 / self.context_window as f64) * 100.0;
-                                    let auto = if self.auto_compaction { " (auto)" } else { "" };
-                                    let ctx_val = format!("{pct:.1}%/{}k{auto}", self.context_window / 1000);
-                                    let _ = kak.send(&kak.build_set_option("pi_context", &ctx_val));
+                                // Context usage from server's contextUsage field
+                                if let Some(cu) = d.get("contextUsage") {
+                                    let cw = cu.get("contextWindow").and_then(|c| c.as_u64()).unwrap_or(0);
+                                    if cw > 0 {
+                                        let pct_str = match cu.get("percent").and_then(|p| p.as_f64()) {
+                                            Some(p) => format!("{p:.1}%"),
+                                            None => "?%".to_string(),
+                                        };
+                                        let auto = if self.auto_compaction { " (auto)" } else { "" };
+                                        let ctx_val = format!("{pct_str}/{}k{auto}", cw / 1000);
+                                        let _ = kak.send(&kak.build_set_option("pi_context", &ctx_val));
+                                    }
                                 }
 
                                 // Only show info popup when explicitly requested via pi-session
@@ -1142,7 +1143,6 @@ impl Server {
         kak: &KakSession,
         renderer: &Renderer,
         client_states: &mut ClientStates,
-        _pending_text: &mut String,
         pi: &mut PiProcess,
     ) {
         let msg: KakMessage = match serde_json::from_str(line) {
